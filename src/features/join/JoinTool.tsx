@@ -6,9 +6,29 @@ import type { LoadedImage } from "../../lib/files";
 import { getPaperSize, type PaperSizeId } from "../../lib/sheets";
 import { mmToPx } from "../../lib/units";
 
-type Layout = "vertical" | "horizontal";
+type Layout = "auto" | "1col" | "2col" | "3col" | "1row";
 
 type Props = { lang: "es" | "en" };
+
+function getGrid(count: number, layout: Layout): { cols: number; rows: number } {
+  if (count <= 0) return { cols: 1, rows: 1 };
+  switch (layout) {
+    case "1col":
+      return { cols: 1, rows: count };
+    case "1row":
+      return { cols: count, rows: 1 };
+    case "2col":
+      return { cols: 2, rows: Math.ceil(count / 2) };
+    case "3col":
+      return { cols: 3, rows: Math.ceil(count / 3) };
+    case "auto":
+    default: {
+      const cols = Math.ceil(Math.sqrt(count));
+      const rows = Math.ceil(count / cols);
+      return { cols, rows };
+    }
+  }
+}
 
 export function JoinTool({ lang }: Props) {
   const [images, setImages] = useState<LoadedImage[]>([]);
@@ -17,7 +37,7 @@ export function JoinTool({ lang }: Props) {
   const [format, setFormat] = useState<ExportFormat>("pdf");
   const [dpi, setDpi] = useState(300);
   const [filename, setFilename] = useState("fotos-unidas");
-  const [layout, setLayout] = useState<Layout>("vertical");
+  const [layout, setLayout] = useState<Layout>("auto");
   const [isExporting, setIsExporting] = useState(false);
   const previewRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -25,18 +45,26 @@ export function JoinTool({ lang }: Props) {
     es: {
       upload: "Sube 2 o más imágenes (JPG, PNG, WebP)",
       layout: "Distribución",
-      vertical: "Arriba / abajo",
-      horizontal: "Lado a lado",
+      auto: "Auto (cuadrícula)",
+      col1: "1 columna",
+      col2: "2 columnas",
+      col3: "3 columnas",
+      row1: "1 fila",
       empty: "Sube imágenes para ver la vista previa en la hoja.",
       title: "Unir imágenes en una hoja",
+      hint: "Consejo: para 3+ fotos, usa Auto o 2/3 columnas para aprovechar mejor la hoja.",
     },
     en: {
       upload: "Upload 2 or more images (JPG, PNG, WebP)",
       layout: "Layout",
-      vertical: "Top / bottom",
-      horizontal: "Side by side",
+      auto: "Auto (grid)",
+      col1: "1 column",
+      col2: "2 columns",
+      col3: "3 columns",
+      row1: "1 row",
       empty: "Upload images to see the sheet preview.",
       title: "Join images on one sheet",
+      hint: "Tip: for 3+ photos, use Auto or 2/3 columns to use the sheet space better.",
     },
   }[lang];
 
@@ -66,19 +94,15 @@ export function JoinTool({ lang }: Props) {
       const gap = width * 0.02;
       const innerW = width - margin * 2;
       const innerH = height - margin * 2;
+      const { cols, rows } = getGrid(loaded.length, layout);
+      const boxW = (innerW - gap * (cols - 1)) / cols;
+      const boxH = (innerH - gap * (rows - 1)) / rows;
 
       loaded.forEach((img, i) => {
-        let x = margin;
-        let y = margin;
-        let boxW = innerW;
-        let boxH = innerH;
-        if (layout === "vertical") {
-          boxH = (innerH - gap * (loaded.length - 1)) / loaded.length;
-          y = margin + i * (boxH + gap);
-        } else {
-          boxW = (innerW - gap * (loaded.length - 1)) / loaded.length;
-          x = margin + i * (boxW + gap);
-        }
+        const col = i % cols;
+        const row = Math.floor(i / cols);
+        const x = margin + col * (boxW + gap);
+        const y = margin + row * (boxH + gap);
         const scale = Math.min(boxW / img.naturalWidth, boxH / img.naturalHeight);
         const drawW = img.naturalWidth * scale;
         const drawH = img.naturalHeight * scale;
@@ -117,6 +141,14 @@ export function JoinTool({ lang }: Props) {
     }
   }
 
+  const layoutOptions: Array<{ value: Layout; label: string }> = [
+    { value: "auto", label: t.auto },
+    { value: "2col", label: t.col2 },
+    { value: "3col", label: t.col3 },
+    { value: "1col", label: t.col1 },
+    { value: "1row", label: t.row1 },
+  ];
+
   return (
     <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
       <div className="space-y-5">
@@ -126,22 +158,22 @@ export function JoinTool({ lang }: Props) {
         <div className="rounded-2xl border border-slate-200 bg-white p-5">
           <p className="text-sm font-medium text-slate-800">{t.layout}</p>
           <div className="mt-3 flex flex-wrap gap-2">
-            {([
-              ["vertical", t.vertical],
-              ["horizontal", t.horizontal],
-            ] as const).map(([value, label]) => (
+            {layoutOptions.map((option) => (
               <button
-                key={value}
+                key={option.value}
                 type="button"
-                onClick={() => setLayout(value)}
+                onClick={() => setLayout(option.value)}
                 className={`rounded-lg border px-3 py-2 text-sm ${
-                  layout === value ? "border-teal-600 bg-teal-50 text-teal-800" : "border-slate-300 text-slate-600"
+                  layout === option.value
+                    ? "border-teal-600 bg-teal-50 text-teal-800"
+                    : "border-slate-300 text-slate-600"
                 }`}
               >
-                {label}
+                {option.label}
               </button>
             ))}
           </div>
+          <p className="mt-3 text-xs text-slate-500">{t.hint}</p>
         </div>
 
         <div className="overflow-x-auto rounded-xl border border-slate-200 bg-slate-100 p-4">

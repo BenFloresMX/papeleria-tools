@@ -15,12 +15,27 @@ export function ImageUploader({ images, onChange, multiple = false, label }: Pro
     if (!files.length) return;
     try {
       const loaded = await Promise.all(files.map(loadImageFile));
-      for (const image of images) revokeLoadedImage(image);
-      onChange(multiple ? [...images, ...loaded] : [loaded[0]]);
+      if (multiple) {
+        onChange([...images, ...loaded]);
+      } else {
+        for (const image of images) revokeLoadedImage(image);
+        onChange([loaded[0]]);
+      }
     } catch (error) {
       window.alert(error instanceof Error ? error.message : "Error al cargar imágenes.");
     }
     e.target.value = "";
+  }
+
+  function removeImage(index: number) {
+    const next = images.filter((_, i) => i !== index);
+    revokeLoadedImage(images[index]);
+    onChange(next);
+  }
+
+  function clearAll() {
+    for (const image of images) revokeLoadedImage(image);
+    onChange([]);
   }
 
   return (
@@ -36,15 +51,32 @@ export function ImageUploader({ images, onChange, multiple = false, label }: Pro
         />
       </label>
       {images.length > 0 && (
-        <div className="mt-4 grid grid-cols-3 gap-2 sm:grid-cols-5">
-          {images.map((image, index) => (
-            <img
-              key={`${image.name}-${index}`}
-              src={image.url}
-              alt={image.name}
-              className="h-20 w-full rounded-lg border border-slate-200 object-cover"
-            />
-          ))}
+        <div className="mt-4">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <p className="text-xs text-slate-500">{images.length} imagen(es)</p>
+            <button type="button" onClick={clearAll} className="text-xs font-medium text-rose-600">
+              Quitar todas
+            </button>
+          </div>
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+            {images.map((image, index) => (
+              <div key={`${image.name}-${index}`} className="relative">
+                <img
+                  src={image.url}
+                  alt={image.name}
+                  className="h-20 w-full rounded-lg border border-slate-200 object-cover"
+                />
+                <button
+                  type="button"
+                  onClick={() => removeImage(index)}
+                  className="absolute right-1 top-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] text-white"
+                  aria-label="Quitar imagen"
+                >
+                  X
+                </button>
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>
