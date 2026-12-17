@@ -42,13 +42,13 @@ function App() {
   );
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="border-b border-slate-200 bg-white">
+    <div className="min-h-screen bg-violet-50/40 text-slate-900">
+      <header className="border-b border-violet-100 bg-white/95 backdrop-blur">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-4 sm:px-6">
           <button type="button" onClick={() => setActiveTool("join")} className="flex items-center gap-3 text-left">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-600 text-sm font-bold text-white">PT</div>
+            <img src="/favicon.svg" alt="Papelería Tools" className="h-11 w-11 rounded-xl" />
             <div>
-              <p className="text-sm font-semibold leading-tight">Papelería Tools</p>
+              <p className="text-sm font-semibold leading-tight text-slate-900">Papelería Tools</p>
               <p className="text-xs text-slate-500">{t.badge}</p>
             </div>
           </button>
@@ -79,10 +79,10 @@ function App() {
               key={tool.id}
               type="button"
               onClick={() => setActiveTool(tool.id)}
-              className={`rounded-full border px-4 py-2 text-sm font-medium ${
+              className={`rounded-full border px-4 py-2 text-sm font-medium transition-colors ${
                 activeTool === tool.id
-                  ? "border-teal-600 bg-teal-600 text-white"
-                  : "border-slate-300 bg-white text-slate-700 hover:border-slate-400"
+                  ? "border-violet-600 bg-violet-600 text-white shadow-sm"
+                  : "border-violet-200 bg-white text-slate-700 hover:border-violet-400 hover:bg-violet-50"
               }`}
             >
               {lang === "es" ? tool.es : tool.en}

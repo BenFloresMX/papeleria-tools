@@ -7,9 +7,22 @@ type Props = {
   onChange: (images: LoadedImage[]) => void;
   multiple?: boolean;
   label: string;
+  removeLabel?: string;
+  clearLabel?: string;
+  moveLeftLabel?: string;
+  moveRightLabel?: string;
 };
 
-export function ImageUploader({ images, onChange, multiple = false, label }: Props) {
+export function ImageUploader({
+  images,
+  onChange,
+  multiple = false,
+  label,
+  removeLabel = "Quitar",
+  clearLabel = "Quitar todas",
+  moveLeftLabel = "Mover izquierda",
+  moveRightLabel = "Mover derecha",
+}: Props) {
   async function handleFiles(e: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files ?? []);
     if (!files.length) return;
@@ -38,12 +51,21 @@ export function ImageUploader({ images, onChange, multiple = false, label }: Pro
     onChange([]);
   }
 
+  function move(index: number, direction: -1 | 1) {
+    const target = index + direction;
+    if (target < 0 || target >= images.length) return;
+    const next = [...images];
+    const [item] = next.splice(index, 1);
+    next.splice(target, 0, item);
+    onChange(next);
+  }
+
   return (
     <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-5">
       <label className="block cursor-pointer">
         <span className="text-sm font-medium text-slate-800">{label}</span>
         <input
-          className="mt-3 block w-full text-sm text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-teal-600 file:px-4 file:py-2 file:text-white"
+          className="mt-3 block w-full text-sm text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-violet-600 file:hover:bg-violet-700 file:px-4 file:py-2 file:text-white"
           type="file"
           accept="image/png,image/jpeg,image/webp"
           multiple={multiple}
@@ -53,27 +75,50 @@ export function ImageUploader({ images, onChange, multiple = false, label }: Pro
       {images.length > 0 && (
         <div className="mt-4">
           <div className="mb-2 flex items-center justify-between gap-2">
-            <p className="text-xs text-slate-500">{images.length} imagen(es)</p>
+            <p className="text-xs text-slate-500">{images.length} file(s)</p>
             <button type="button" onClick={clearAll} className="text-xs font-medium text-rose-600">
-              Quitar todas
+              {clearLabel}
             </button>
           </div>
-          <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {images.map((image, index) => (
-              <div key={`${image.name}-${index}`} className="relative">
+              <div key={`${image.name}-${index}`} className="rounded-lg border border-slate-200 bg-slate-50 p-1.5">
                 <img
                   src={image.url}
                   alt={image.name}
-                  className="h-20 w-full rounded-lg border border-slate-200 object-cover"
+                  className="h-20 w-full rounded-md object-cover"
                 />
-                <button
-                  type="button"
-                  onClick={() => removeImage(index)}
-                  className="absolute right-1 top-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] text-white"
-                  aria-label="Quitar imagen"
-                >
-                  X
-                </button>
+                <div className="mt-1.5 flex items-center justify-between gap-1">
+                  <button
+                    type="button"
+                    onClick={() => move(index, -1)}
+                    disabled={index === 0}
+                    className="rounded px-1.5 py-1 text-[10px] text-slate-600 hover:bg-slate-200 disabled:opacity-30"
+                    aria-label={moveLeftLabel}
+                    title={moveLeftLabel}
+                  >
+                    ◀
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => removeImage(index)}
+                    className="rounded px-1.5 py-1 text-[10px] font-medium text-rose-600 hover:bg-rose-50"
+                    aria-label={removeLabel}
+                    title={removeLabel}
+                  >
+                    {removeLabel}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => move(index, 1)}
+                    disabled={index === images.length - 1}
+                    className="rounded px-1.5 py-1 text-[10px] text-slate-600 hover:bg-slate-200 disabled:opacity-30"
+                    aria-label={moveRightLabel}
+                    title={moveRightLabel}
+                  >
+                    ▶
+                  </button>
+                </div>
               </div>
             ))}
           </div>
@@ -82,3 +127,4 @@ export function ImageUploader({ images, onChange, multiple = false, label }: Pro
     </div>
   );
 }
+
