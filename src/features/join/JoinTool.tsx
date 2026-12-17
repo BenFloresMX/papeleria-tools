@@ -38,6 +38,8 @@ export function JoinTool({ lang }: Props) {
   const [dpi, setDpi] = useState(300);
   const [filename, setFilename] = useState("fotos-unidas");
   const [layout, setLayout] = useState<Layout>("auto");
+  const [marginPct, setMarginPct] = useState(4);
+  const [gapPct, setGapPct] = useState(2);
   const [isExporting, setIsExporting] = useState(false);
   const previewRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -53,6 +55,12 @@ export function JoinTool({ lang }: Props) {
       empty: "Sube imágenes para ver la vista previa en la hoja.",
       title: "Unir imágenes en una hoja",
       hint: "Consejo: para 3+ fotos, usa Auto o 2/3 columnas para aprovechar mejor la hoja.",
+      margin: "Margen de hoja",
+      spacing: "Espacio entre imágenes",
+      remove: "Quitar",
+      clear: "Quitar todas",
+      moveLeft: "Mover a la izquierda",
+      moveRight: "Mover a la derecha",
     },
     en: {
       upload: "Upload 2 or more images (JPG, PNG, WebP)",
@@ -65,6 +73,12 @@ export function JoinTool({ lang }: Props) {
       empty: "Upload images to see the sheet preview.",
       title: "Join images on one sheet",
       hint: "Tip: for 3+ photos, use Auto or 2/3 columns to use the sheet space better.",
+      margin: "Page margin",
+      spacing: "Space between images",
+      remove: "Remove",
+      clear: "Clear all",
+      moveLeft: "Move left",
+      moveRight: "Move right",
     },
   }[lang];
 
@@ -90,10 +104,10 @@ export function JoinTool({ lang }: Props) {
         ),
       );
 
-      const margin = width * 0.04;
-      const gap = width * 0.02;
-      const innerW = width - margin * 2;
-      const innerH = height - margin * 2;
+      const margin = width * (marginPct / 100);
+      const gap = width * (gapPct / 100);
+      const innerW = Math.max(1, width - margin * 2);
+      const innerH = Math.max(1, height - margin * 2);
       const { cols, rows } = getGrid(loaded.length, layout);
       const boxW = (innerW - gap * (cols - 1)) / cols;
       const boxH = (innerH - gap * (rows - 1)) / rows;
@@ -109,7 +123,7 @@ export function JoinTool({ lang }: Props) {
         ctx.drawImage(img, x + (boxW - drawW) / 2, y + (boxH - drawH) / 2, drawW, drawH);
       });
     },
-    [images, layout],
+    [images, layout, marginPct, gapPct],
   );
 
   useEffect(() => {
@@ -153,7 +167,16 @@ export function JoinTool({ lang }: Props) {
     <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
       <div className="space-y-5">
         <h2 className="text-2xl font-semibold text-slate-900">{t.title}</h2>
-        <ImageUploader images={images} onChange={setImages} multiple label={t.upload} />
+        <ImageUploader
+          images={images}
+          onChange={setImages}
+          multiple
+          label={t.upload}
+          removeLabel={t.remove}
+          clearLabel={t.clear}
+          moveLeftLabel={t.moveLeft}
+          moveRightLabel={t.moveRight}
+        />
 
         <div className="rounded-2xl border border-slate-200 bg-white p-5">
           <p className="text-sm font-medium text-slate-800">{t.layout}</p>
@@ -165,7 +188,7 @@ export function JoinTool({ lang }: Props) {
                 onClick={() => setLayout(option.value)}
                 className={`rounded-lg border px-3 py-2 text-sm ${
                   layout === option.value
-                    ? "border-teal-600 bg-teal-50 text-teal-800"
+                    ? "border-violet-600 bg-violet-50 text-violet-800"
                     : "border-slate-300 text-slate-600"
                 }`}
               >
@@ -174,6 +197,40 @@ export function JoinTool({ lang }: Props) {
             ))}
           </div>
           <p className="mt-3 text-xs text-slate-500">{t.hint}</p>
+
+          <div className="mt-5 grid gap-4 sm:grid-cols-2">
+            <label className="block text-sm text-slate-700">
+              <div className="flex items-center justify-between gap-2">
+                <span>{t.margin}</span>
+                <span className="text-xs text-slate-500">{marginPct}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={12}
+                step={1}
+                value={marginPct}
+                onChange={(e) => setMarginPct(Number(e.target.value))}
+                className="mt-2 w-full accent-violet-600"
+              />
+            </label>
+
+            <label className="block text-sm text-slate-700">
+              <div className="flex items-center justify-between gap-2">
+                <span>{t.spacing}</span>
+                <span className="text-xs text-slate-500">{gapPct}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={10}
+                step={1}
+                value={gapPct}
+                onChange={(e) => setGapPct(Number(e.target.value))}
+                className="mt-2 w-full accent-violet-600"
+              />
+            </label>
+          </div>
         </div>
 
         <div className="overflow-x-auto rounded-xl border border-slate-200 bg-slate-100 p-4">
@@ -206,3 +263,4 @@ export function JoinTool({ lang }: Props) {
     </div>
   );
 }
+
