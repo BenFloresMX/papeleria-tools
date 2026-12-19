@@ -5,8 +5,7 @@ import { ImageUploader } from "../../components/ImageUploader";
 import { canvasToBlob, downloadBlob } from "../../lib/export";
 import type { LoadedImage } from "../../lib/files";
 import { getPaperSize, type PaperSizeId } from "../../lib/sheets";
-import { mmToPx } from "../../lib/units";
-import { mmToPoints } from "../../lib/units";
+import { mmToPoints, mmToPx } from "../../lib/units";
 
 type Props = { lang: "es" | "en" };
 type Rect = { x: number; y: number; w: number; h: number };
@@ -14,6 +13,34 @@ type Crop = { id: string; rect: Rect };
 
 function clamp(n: number, min: number, max: number) {
   return Math.max(min, Math.min(max, n));
+}
+
+function CropThumb({ imageUrl, rect }: { imageUrl: string; rect: Rect }) {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const img = new Image();
+    img.onload = () => {
+      const sx = Math.round(rect.x * img.naturalWidth);
+      const sy = Math.round(rect.y * img.naturalHeight);
+      const sw = Math.max(1, Math.round(rect.w * img.naturalWidth));
+      const sh = Math.max(1, Math.round(rect.h * img.naturalHeight));
+      const maxW = 240;
+      const maxH = 180;
+      const scale = Math.min(maxW / sw, maxH / sh, 1);
+      canvas.width = Math.max(1, Math.round(sw * scale));
+      canvas.height = Math.max(1, Math.round(sh * scale));
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+    };
+    img.src = imageUrl;
+  }, [imageUrl, rect]);
+
+  return <canvas ref={ref} className="h-28 w-full rounded-md bg-slate-100 object-contain" />;
 }
 
 export function SplitTool({ lang }: Props) {
@@ -25,7 +52,7 @@ export function SplitTool({ lang }: Props) {
   const [format, setFormat] = useState<ExportFormat>("png");
   const [dpi, setDpi] = useState(300);
   const [filename, setFilename] = useState("recorte");
-  const [fitToSheet, setFitToSheet] = useState(true);
+  const [fitToSheet, setFitToSheet] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const dragRef = useRef<{ mode: "move" | "nw" | "ne" | "sw" | "se"; startX: number; startY: number; startRect: Rect } | null>(null);
@@ -40,10 +67,12 @@ export function SplitTool({ lang }: Props) {
       clearCrops: "Borrar recortes",
       crops: "Recortes guardados",
       none: "Aún no hay recortes guardados.",
-      fit: "Ajustar recorte a la hoja al exportar",
+      fit: "Poner cada recorte en una hoja completa",
+      fitHelp: "Activado: cada recorte se coloca centrado en una hoja (Carta/A4/Oficio). Desactivado: se exporta solo el área recortada.",
       exportAll: "Exportar recortes",
       noImage: "Sube una imagen para comenzar.",
       noCrops: "Guarda al menos un recorte antes de exportar.",
+      remove: "Quitar",
     },
     en: {
       upload: "Upload an image or scan",
@@ -53,10 +82,12 @@ export function SplitTool({ lang }: Props) {
       clearCrops: "Clear crops",
       crops: "Saved crops",
       none: "No crops saved yet.",
-      fit: "Fit crop to sheet when exporting",
+      fit: "Place each crop on a full sheet",
+      fitHelp: "On: each crop is centered on a sheet (Letter/A4/Legal). Off: exports only the cropped area.",
       exportAll: "Export crops",
       noImage: "Upload an image to get started.",
       noCrops: "Save at least one crop before exporting.",
+      remove: "Remove",
     },
   }[lang];
 
@@ -68,8 +99,6 @@ export function SplitTool({ lang }: Props) {
   const paper = getPaperSize(paperSize);
   const widthMm = orientation === "portrait" ? paper.widthMm : paper.heightMm;
   const heightMm = orientation === "portrait" ? paper.heightMm : paper.widthMm;
-
-  // Pointer handlers use normalized coordinates relative to the displayed image.
 
   function onPointerDown(mode: "move" | "nw" | "ne" | "sw" | "se", e: ReactPointerEvent) {
     e.preventDefault();
@@ -212,7 +241,7 @@ export function SplitTool({ lang }: Props) {
 
           <div className="mt-4 overflow-auto rounded-xl border border-slate-200 bg-slate-100 p-3">
             {image ? (
-              <div className="relative mx-auto w-fit max-w-full">
+              <div className="relative mx-auto w-fit max-w-full touch-none">
                 <img ref={imgRef} src={image.url} alt={image.name} className="block max-h-[60vh] max-w-full select-none" draggable={false} />
                 <div
                   className="absolute border-2 border-violet-500 bg-violet-400/10"
@@ -225,7 +254,7 @@ export function SplitTool({ lang }: Props) {
                     <button
                       key={corner}
                       type="button"
-                      className="absolute h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-violet-600 bg-white"
+                      className="absolute h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-violet-600 bg-white shadow"
                       style={{
                         left: corner.includes("w") ? "0%" : "100%",
                         top: corner.includes("n") ? "0%" : "100%",
@@ -259,27 +288,31 @@ export function SplitTool({ lang }: Props) {
           {crops.length === 0 ? (
             <p className="mt-2 text-sm text-slate-500">{t.none}</p>
           ) : (
-            <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
               {cropPreviews.map((crop, index) => (
-                <div key={crop.id} className="rounded-lg border border-slate-200 p-2">
-                  <div className="flex aspect-[4/3] items-center justify-center rounded bg-violet-50 text-xs font-medium text-violet-700">
-                    #{index + 1}
-                  </div>
+                <div key={crop.id} className="rounded-xl border border-slate-200 bg-slate-50 p-2">
+                  <p className="mb-2 text-xs font-medium text-slate-700">#{index + 1}</p>
+                  {image ? <CropThumb imageUrl={image.url} rect={crop.rect} /> : null}
                   <p className="mt-2 text-[11px] text-slate-500">
                     {Math.round(crop.rect.w * 100)}% × {Math.round(crop.rect.h * 100)}%
                   </p>
                   <button type="button" onClick={() => removeCrop(crop.id)} className="mt-2 text-xs font-medium text-rose-600">
-                    {lang === "es" ? "Quitar" : "Remove"}
+                    {t.remove}
                   </button>
                 </div>
               ))}
             </div>
           )}
 
-          <label className="mt-4 flex items-center gap-2 text-sm text-slate-700">
-            <input type="checkbox" checked={fitToSheet} onChange={(e) => setFitToSheet(e.target.checked)} className="accent-violet-600" />
-            {t.fit}
-          </label>
+          <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4">
+            <label className="flex items-start gap-3 text-sm text-slate-800">
+              <input type="checkbox" checked={fitToSheet} onChange={(e) => setFitToSheet(e.target.checked)} className="mt-0.5 accent-violet-600" />
+              <span>
+                <span className="font-medium">{t.fit}</span>
+                <span className="mt-1 block text-xs leading-5 text-slate-500">{t.fitHelp}</span>
+              </span>
+            </label>
+          </div>
         </div>
       </div>
 
@@ -300,4 +333,3 @@ export function SplitTool({ lang }: Props) {
     </div>
   );
 }
-
