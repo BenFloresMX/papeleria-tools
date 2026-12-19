@@ -2,6 +2,7 @@
 import { JoinTool } from "./features/join/JoinTool";
 import { SplitTool } from "./features/split/SplitTool";
 import { ResizeTool } from "./features/resize/ResizeTool";
+import { SizeTool } from "./features/size/SizeTool";
 
 type Lang = "es" | "en";
 type ToolId = "join" | "split" | "resize" | "size" | "credential";
@@ -10,7 +11,7 @@ const toolMeta: Record<ToolId, { es: string; en: string; status: "ready" | "soon
   join: { es: "Unir imágenes", en: "Join images", status: "ready" },
   split: { es: "Recortar / separar", en: "Crop / split", status: "ready" },
   resize: { es: "Ajustar tamaño", en: "Resize on sheet", status: "ready" },
-  size: { es: "Tamaño en cm", en: "Size in cm", status: "soon" },
+  size: { es: "Tamaño en cm", en: "Size in cm", status: "ready" },
   credential: { es: "Credencial", en: "ID card", status: "soon" },
 };
 
@@ -99,6 +100,8 @@ function App() {
           <SplitTool lang={lang} />
         ) : activeTool === "resize" ? (
           <ResizeTool lang={lang} />
+        ) : activeTool === "size" ? (
+          <SizeTool lang={lang} />
         ) : (
           <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-slate-600">
             <p className="text-lg font-medium text-slate-900">{lang === "es" ? toolMeta[activeTool].es : toolMeta[activeTool].en}</p>
