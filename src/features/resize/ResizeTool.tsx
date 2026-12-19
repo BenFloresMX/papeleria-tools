@@ -38,40 +38,30 @@ export function ResizeTool({ lang }: Props) {
       upload: "Sube una imagen",
       size: "Tamaño de la imagen",
       percent: "Porcentaje",
-      center: "Centrar",
       fit: "Ajustar a hoja",
       fill: "Llenar área",
       hint: "Arrastra la imagen sobre la hoja para moverla. La imagen se mantiene dentro de los márgenes.",
       empty: "Sube una imagen para ver la vista previa.",
       margin: "Márgenes de hoja",
       align: "Alineación",
-      left: "Izquierda",
-      hCenter: "Centro",
-      right: "Derecha",
-      top: "Arriba",
-      middle: "Medio",
-      bottom: "Abajo",
-      centerHelp: "Centrar: mantiene el tamaño actual y coloca la imagen al centro del área de márgenes.",
+      center: "Centrar",
+      marginAlign: "Al margen",
+      alignHelp: "Centrar: coloca la imagen al centro. Al margen: coloca la imagen alineada al margen del área de impresión.",
     },
     en: {
       title: "Resize on sheet",
       upload: "Upload an image",
       size: "Image size",
       percent: "Percentage",
-      center: "Center",
       fit: "Fit to sheet",
       fill: "Fill area",
       hint: "Drag the image on the sheet to move it. The image stays inside the margins.",
       empty: "Upload an image to see the preview.",
       margin: "Sheet margins",
       align: "Alignment",
-      left: "Left",
-      hCenter: "Center",
-      right: "Right",
-      top: "Top",
-      middle: "Middle",
-      bottom: "Bottom",
-      centerHelp: "Center: keeps the current size and places the image in the center of the margin area.",
+      center: "Center",
+      marginAlign: "To margin",
+      alignHelp: "Center: places the image in the center. To margin: aligns the image to the printable margin edge.",
     },
   }[lang];
 
@@ -301,15 +291,10 @@ export function ResizeTool({ lang }: Props) {
           <div className="mt-4">
             <p className="text-sm font-medium text-slate-800">{t.align}</p>
             <div className="mt-2 flex flex-wrap gap-2">
-              <button type="button" onClick={() => align("left", "middle")} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">{t.left}</button>
-              <button type="button" onClick={() => align("center", "middle")} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">{t.hCenter}</button>
-              <button type="button" onClick={() => align("right", "middle")} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">{t.right}</button>
-              <span className="mx-1 hidden h-9 w-px bg-slate-200 sm:inline-block" />
-              <button type="button" onClick={() => align("center", "top")} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">{t.top}</button>
-              <button type="button" onClick={() => align("center", "middle")} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">{t.middle}</button>
-              <button type="button" onClick={() => align("center", "bottom")} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">{t.bottom}</button>
+              <button type="button" onClick={() => align("center", "middle")} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">{t.center}</button>
+              <button type="button" onClick={() => align("left", "top")} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">{t.marginAlign}</button>
             </div>
-            <p className="mt-2 text-xs text-slate-500">{t.centerHelp}</p>
+            <p className="mt-2 text-xs text-slate-500">{t.alignHelp}</p>
           </div>
 
           <div className="mt-4 flex flex-wrap gap-2">
@@ -353,3 +338,4 @@ export function ResizeTool({ lang }: Props) {
     </div>
   );
 }
+
