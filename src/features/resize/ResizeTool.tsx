@@ -13,6 +13,9 @@ function clamp(n: number, min: number, max: number) {
   return Math.max(min, Math.min(max, n));
 }
 
+type AlignH = "left" | "center" | "right";
+type AlignV = "top" | "middle" | "bottom";
+
 export function ResizeTool({ lang }: Props) {
   const [images, setImages] = useState<LoadedImage[]>([]);
   const [paperSize, setPaperSize] = useState<PaperSizeId>("letter");
@@ -21,8 +24,9 @@ export function ResizeTool({ lang }: Props) {
   const [dpi, setDpi] = useState(300);
   const [filename, setFilename] = useState("imagen-ajustada");
   const [scalePct, setScalePct] = useState(100);
-  const [offsetX, setOffsetX] = useState(0); // px in preview space
+  const [offsetX, setOffsetX] = useState(0); // px in preview space, relative to centered position
   const [offsetY, setOffsetY] = useState(0);
+  const [marginMm, setMarginMm] = useState(5);
   const [isExporting, setIsExporting] = useState(false);
   const previewRef = useRef<HTMLCanvasElement | null>(null);
   const dragRef = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
@@ -36,9 +40,18 @@ export function ResizeTool({ lang }: Props) {
       percent: "Porcentaje",
       center: "Centrar",
       fit: "Ajustar a hoja",
-      fill: "Llenar hoja",
-      hint: "Arrastra la imagen sobre la hoja para moverla. Usa el control para hacerla más grande o más chica.",
+      fill: "Llenar área",
+      hint: "Arrastra la imagen sobre la hoja para moverla. La imagen se mantiene dentro de los márgenes.",
       empty: "Sube una imagen para ver la vista previa.",
+      margin: "Márgenes de hoja",
+      align: "Alineación",
+      left: "Izquierda",
+      hCenter: "Centro",
+      right: "Derecha",
+      top: "Arriba",
+      middle: "Medio",
+      bottom: "Abajo",
+      centerHelp: "Centrar: mantiene el tamaño actual y coloca la imagen al centro del área de márgenes.",
     },
     en: {
       title: "Resize on sheet",
@@ -47,9 +60,18 @@ export function ResizeTool({ lang }: Props) {
       percent: "Percentage",
       center: "Center",
       fit: "Fit to sheet",
-      fill: "Fill sheet",
-      hint: "Drag the image on the sheet to move it. Use the control to make it larger or smaller.",
+      fill: "Fill area",
+      hint: "Drag the image on the sheet to move it. The image stays inside the margins.",
       empty: "Upload an image to see the preview.",
+      margin: "Sheet margins",
+      align: "Alignment",
+      left: "Left",
+      hCenter: "Center",
+      right: "Right",
+      top: "Top",
+      middle: "Middle",
+      bottom: "Bottom",
+      centerHelp: "Center: keeps the current size and places the image in the center of the margin area.",
     },
   }[lang];
 
@@ -63,6 +85,53 @@ export function ResizeTool({ lang }: Props) {
     setScalePct(100);
   }, [image?.url]);
 
+  const getLayout = useCallback(
+    (sheetW: number, sheetH: number, forExport = false) => {
+      if (!image) return null;
+      const previewW = Math.round(mmToPx(widthMm, 96));
+      const ratio = forExport ? sheetW / previewW : 1;
+      const marginPx = mmToPx(marginMm, 96) * ratio;
+      const areaW = Math.max(1, sheetW - marginPx * 2);
+      const areaH = Math.max(1, sheetH - marginPx * 2);
+      const baseScale = Math.min(areaW / image.width, areaH / image.height);
+      const scale = baseScale * (scalePct / 100);
+      const drawW = image.width * scale;
+      const drawH = image.height * scale;
+      const centeredX = marginPx + (areaW - drawW) / 2;
+      const centeredY = marginPx + (areaH - drawH) / 2;
+      return { marginPx, areaW, areaH, drawW, drawH, centeredX, centeredY, ratio };
+    },
+    [image, widthMm, marginMm, scalePct],
+  );
+
+  const clampOffsets = useCallback(
+    (nextX: number, nextY: number, sheetW: number, sheetH: number, forExport = false) => {
+      const layout = getLayout(sheetW, sheetH, forExport);
+      if (!layout) return { x: nextX, y: nextY };
+      const { marginPx, areaW, areaH, drawW, drawH, ratio } = layout;
+      const ox = nextX * ratio;
+      const oy = nextY * ratio;
+      let finalX = marginPx + (areaW - drawW) / 2 + ox;
+      let finalY = marginPx + (areaH - drawH) / 2 + oy;
+
+      if (drawW <= areaW) {
+        finalX = clamp(finalX, marginPx, marginPx + areaW - drawW);
+      } else {
+        finalX = clamp(finalX, marginPx + areaW - drawW, marginPx);
+      }
+      if (drawH <= areaH) {
+        finalY = clamp(finalY, marginPx, marginPx + areaH - drawH);
+      } else {
+        finalY = clamp(finalY, marginPx + areaH - drawH, marginPx);
+      }
+
+      const clampedOx = (finalX - (marginPx + (areaW - drawW) / 2)) / ratio;
+      const clampedOy = (finalY - (marginPx + (areaH - drawH) / 2)) / ratio;
+      return { x: clampedOx, y: clampedOy };
+    },
+    [getLayout],
+  );
+
   const render = useCallback(
     async (ctx: CanvasRenderingContext2D, width: number, height: number, forExport = false) => {
       ctx.fillStyle = "#ffffff";
@@ -75,20 +144,28 @@ export function ResizeTool({ lang }: Props) {
         el.src = image.url;
       });
 
-      const baseScale = Math.min(width / img.naturalWidth, height / img.naturalHeight);
-      const scale = baseScale * (scalePct / 100);
-      const drawW = img.naturalWidth * scale;
-      const drawH = img.naturalHeight * scale;
-
-      // offsets are stored in preview pixels; scale them for export
+      const layout = getLayout(width, height, forExport);
+      if (!layout) return;
+      const { marginPx, areaW, areaH, drawW, drawH } = layout;
+      const clamped = clampOffsets(offsetX, offsetY, width, height, forExport);
       const previewW = Math.round(mmToPx(widthMm, 96));
       const ratio = forExport ? width / previewW : 1;
-      const x = (width - drawW) / 2 + offsetX * ratio;
-      const y = (height - drawH) / 2 + offsetY * ratio;
+      const x = marginPx + (areaW - drawW) / 2 + clamped.x * ratio;
+      const y = marginPx + (areaH - drawH) / 2 + clamped.y * ratio;
+
+      // margin guide (preview only)
+      if (!forExport) {
+        ctx.save();
+        ctx.strokeStyle = "#d8ccff";
+        ctx.setLineDash([6, 4]);
+        ctx.lineWidth = 1;
+        ctx.strokeRect(marginPx, marginPx, areaW, areaH);
+        ctx.restore();
+      }
 
       ctx.drawImage(img, x, y, drawW, drawH);
     },
-    [image, scalePct, offsetX, offsetY, widthMm],
+    [image, getLayout, clampOffsets, offsetX, offsetY, widthMm],
   );
 
   useEffect(() => {
@@ -103,6 +180,17 @@ export function ResizeTool({ lang }: Props) {
     void render(ctx, width, height, false);
   }, [widthMm, heightMm, render]);
 
+  // keep offsets clamped when margin/scale/paper changes
+  useEffect(() => {
+    const width = Math.round(mmToPx(widthMm, 96));
+    const height = Math.round(mmToPx(heightMm, 96));
+    const clamped = clampOffsets(offsetX, offsetY, width, height, false);
+    if (Math.abs(clamped.x - offsetX) > 0.5 || Math.abs(clamped.y - offsetY) > 0.5) {
+      setOffsetX(clamped.x);
+      setOffsetY(clamped.y);
+    }
+  }, [widthMm, heightMm, marginMm, scalePct, image?.url]); // eslint-disable-line react-hooks/exhaustive-deps
+
   function onPointerDown(e: ReactPointerEvent<HTMLCanvasElement>) {
     if (!image) return;
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -111,8 +199,11 @@ export function ResizeTool({ lang }: Props) {
   function onPointerMove(e: ReactPointerEvent<HTMLCanvasElement>) {
     const d = dragRef.current;
     if (!d) return;
-    setOffsetX(d.ox + (e.clientX - d.x));
-    setOffsetY(d.oy + (e.clientY - d.y));
+    const width = Math.round(mmToPx(widthMm, 96));
+    const height = Math.round(mmToPx(heightMm, 96));
+    const next = clampOffsets(d.ox + (e.clientX - d.x), d.oy + (e.clientY - d.y), width, height, false);
+    setOffsetX(next.x);
+    setOffsetY(next.y);
   }
   function onPointerUp() {
     dragRef.current = null;
@@ -140,15 +231,40 @@ export function ResizeTool({ lang }: Props) {
     setOffsetY(0);
   }
 
-  function fillSheet() {
+  function fillArea() {
     if (!image) return;
     const sheetW = mmToPx(widthMm, 96);
     const sheetH = mmToPx(heightMm, 96);
-    const baseScale = Math.min(sheetW / image.width, sheetH / image.height);
-    const fillScale = Math.max(sheetW / image.width, sheetH / image.height);
+    const marginPx = mmToPx(marginMm, 96);
+    const areaW = Math.max(1, sheetW - marginPx * 2);
+    const areaH = Math.max(1, sheetH - marginPx * 2);
+    const baseScale = Math.min(areaW / image.width, areaH / image.height);
+    const fillScale = Math.max(areaW / image.width, areaH / image.height);
     setScalePct(Math.round((fillScale / baseScale) * 100));
     setOffsetX(0);
     setOffsetY(0);
+  }
+
+  function align(h: AlignH, v: AlignV) {
+    const width = Math.round(mmToPx(widthMm, 96));
+    const height = Math.round(mmToPx(heightMm, 96));
+    const layout = getLayout(width, height, false);
+    if (!layout) return;
+    const { marginPx, areaW, areaH, drawW, drawH } = layout;
+
+    let targetX = marginPx + (areaW - drawW) / 2;
+    let targetY = marginPx + (areaH - drawH) / 2;
+
+    if (h === "left") targetX = marginPx;
+    if (h === "right") targetX = marginPx + areaW - drawW;
+    if (v === "top") targetY = marginPx;
+    if (v === "bottom") targetY = marginPx + areaH - drawH;
+
+    const centeredX = marginPx + (areaW - drawW) / 2;
+    const centeredY = marginPx + (areaH - drawH) / 2;
+    const next = clampOffsets(targetX - centeredX, targetY - centeredY, width, height, false);
+    setOffsetX(next.x);
+    setOffsetY(next.y);
   }
 
   return (
@@ -166,33 +282,39 @@ export function ResizeTool({ lang }: Props) {
                 <span>{t.size}</span>
                 <span className="text-xs text-slate-500">{scalePct}%</span>
               </div>
-              <input
-                type="range"
-                min={10}
-                max={200}
-                step={1}
-                value={scalePct}
-                onChange={(e) => setScalePct(Number(e.target.value))}
-                className="mt-2 w-full accent-violet-600"
-              />
+              <input type="range" min={10} max={200} step={1} value={scalePct} onChange={(e) => setScalePct(Number(e.target.value))} className="mt-2 w-full accent-violet-600" />
             </label>
             <label className="block text-sm text-slate-700">
               {t.percent}
-              <input
-                type="number"
-                min={10}
-                max={300}
-                value={scalePct}
-                onChange={(e) => setScalePct(clamp(Number(e.target.value) || 100, 10, 300))}
-                className="mt-1 w-28 rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
+              <input type="number" min={10} max={300} value={scalePct} onChange={(e) => setScalePct(clamp(Number(e.target.value) || 100, 10, 300))} className="mt-1 w-28 rounded-lg border border-slate-300 px-3 py-2 text-sm" />
             </label>
           </div>
 
+          <label className="mt-4 block text-sm text-slate-700">
+            <div className="flex items-center justify-between gap-2">
+              <span>{t.margin}</span>
+              <span className="text-xs text-slate-500">{marginMm} mm</span>
+            </div>
+            <input type="range" min={0} max={25} step={1} value={marginMm} onChange={(e) => setMarginMm(Number(e.target.value))} className="mt-2 w-full accent-violet-600" />
+          </label>
+
+          <div className="mt-4">
+            <p className="text-sm font-medium text-slate-800">{t.align}</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button type="button" onClick={() => align("left", "middle")} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">{t.left}</button>
+              <button type="button" onClick={() => align("center", "middle")} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">{t.hCenter}</button>
+              <button type="button" onClick={() => align("right", "middle")} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">{t.right}</button>
+              <span className="mx-1 hidden h-9 w-px bg-slate-200 sm:inline-block" />
+              <button type="button" onClick={() => align("center", "top")} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">{t.top}</button>
+              <button type="button" onClick={() => align("center", "middle")} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">{t.middle}</button>
+              <button type="button" onClick={() => align("center", "bottom")} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">{t.bottom}</button>
+            </div>
+            <p className="mt-2 text-xs text-slate-500">{t.centerHelp}</p>
+          </div>
+
           <div className="mt-4 flex flex-wrap gap-2">
-            <button type="button" onClick={() => { setOffsetX(0); setOffsetY(0); }} className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700">{t.center}</button>
-            <button type="button" onClick={fitToSheet} className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700">{t.fit}</button>
-            <button type="button" onClick={fillSheet} className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700">{t.fill}</button>
+            <button type="button" onClick={fitToSheet} className="rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-sm text-violet-800">{t.fit}</button>
+            <button type="button" onClick={fillArea} className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700">{t.fill}</button>
           </div>
         </div>
 
