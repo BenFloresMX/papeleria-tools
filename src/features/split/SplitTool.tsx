@@ -1,9 +1,17 @@
 ﻿import { useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
+import { ClipboardPanel } from "../../components/ClipboardPanel";
 import { ExportPanel, type ExportFormat } from "../../components/ExportPanel";
 import { ImageUploader } from "../../components/ImageUploader";
+import { useClipboard } from "../../context/clipboard";
+import {
+  dataUrlToLoadedImage,
+  extractCrop,
+  type ClipboardItem,
+} from "../../lib/clipboard";
+import { detectRegion } from "../../lib/detect";
 import { canvasToBlob, downloadBlob } from "../../lib/export";
-import type { LoadedImage } from "../../lib/files";
+import { revokeLoadedImage, type LoadedImage } from "../../lib/files";
 import { getPaperSize, type PaperSizeId } from "../../lib/sheets";
 import { mmToPoints, mmToPx } from "../../lib/units";
 
@@ -54,6 +62,9 @@ export function SplitTool({ lang }: Props) {
   const [filename, setFilename] = useState("recorte");
   const [fitToSheet, setFitToSheet] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [detecting, setDetecting] = useState(false);
+  const [sending, setSending] = useState<string | null>(null);
+  const { add: addToClipboard } = useClipboard();
   const imgRef = useRef<HTMLImageElement | null>(null);
   const dragRef = useRef<{ mode: "move" | "nw" | "ne" | "sw" | "se"; startX: number; startY: number; startRect: Rect } | null>(null);
 
@@ -73,6 +84,12 @@ export function SplitTool({ lang }: Props) {
       noImage: "Sube una imagen para comenzar.",
       noCrops: "Guarda al menos un recorte antes de exportar.",
       remove: "Quitar",
+      autoDetect: "Auto-detectar área",
+      detecting: "Detectando...",
+      toClipboard: "Enviar al portapapeles",
+      toClipboardAll: "Enviar todos al portapapeles",
+      clipboardUse: "Usar como imagen",
+      detectError: "No se pudo detectar el área automáticamente.",
     },
     en: {
       upload: "Upload an image or scan",
@@ -88,6 +105,12 @@ export function SplitTool({ lang }: Props) {
       noImage: "Upload an image to get started.",
       noCrops: "Save at least one crop before exporting.",
       remove: "Remove",
+      autoDetect: "Auto-detect area",
+      detecting: "Detecting...",
+      toClipboard: "Send to clipboard",
+      toClipboardAll: "Send all to clipboard",
+      clipboardUse: "Use as image",
+      detectError: "Could not auto-detect the area.",
     },
   }[lang];
 
@@ -153,6 +176,48 @@ export function SplitTool({ lang }: Props) {
 
   function removeCrop(id: string) {
     setCrops((prev) => prev.filter((c) => c.id !== id));
+  }
+
+  async function autoDetect() {
+    if (!image) return;
+    setDetecting(true);
+    try {
+      const detected = await detectRegion(image.url);
+      setRect(detected);
+    } catch {
+      window.alert(t.detectError);
+    } finally {
+      setDetecting(false);
+    }
+  }
+
+  async function sendCropToClipboard(crop: Crop, index: number) {
+    if (!image) return;
+    setSending(crop.id);
+    try {
+      const { dataUrl, width, height } = await extractCrop(image.url, crop.rect);
+      addToClipboard({
+        name: `${filename || "recorte"}-${index + 1}.png`,
+        dataUrl,
+        width,
+        height,
+        source: "crop",
+      });
+    } finally {
+      setSending(null);
+    }
+  }
+
+  async function sendAllToClipboard() {
+    for (let i = 0; i < crops.length; i++) {
+      await sendCropToClipboard(crops[i], i);
+    }
+  }
+
+  async function useClipboardImage(item: ClipboardItem) {
+    const loaded = await dataUrlToLoadedImage(item);
+    if (images[0]) revokeLoadedImage(images[0]);
+    setImages([loaded]);
   }
 
   async function renderCropToCanvas(crop: Crop, targetDpi: number) {
@@ -239,6 +304,17 @@ export function SplitTool({ lang }: Props) {
         <div className="rounded-2xl border border-slate-200 bg-white p-5">
           <p className="text-sm text-slate-600">{t.hint}</p>
 
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => void autoDetect()}
+              disabled={!image || detecting}
+              className="rounded-lg border border-violet-200 bg-violet-50 px-4 py-2 text-sm text-violet-800 disabled:opacity-50"
+            >
+              {detecting ? t.detecting : t.autoDetect}
+            </button>
+          </div>
+
           <div className="mt-4 overflow-auto rounded-xl border border-slate-200 bg-slate-100 p-3">
             {image ? (
               <div className="relative mx-auto w-fit max-w-full touch-none">
@@ -280,6 +356,9 @@ export function SplitTool({ lang }: Props) {
             <button type="button" onClick={() => setCrops([])} disabled={crops.length === 0} className="rounded-lg border border-slate-300 px-4 py-2 text-sm text-slate-700 disabled:opacity-50">
               {t.clearCrops}
             </button>
+            <button type="button" onClick={() => void sendAllToClipboard()} disabled={crops.length === 0 || sending !== null} className="rounded-lg border border-violet-200 bg-violet-50 px-4 py-2 text-sm text-violet-800 disabled:opacity-50">
+              {t.toClipboardAll}
+            </button>
           </div>
         </div>
 
@@ -296,9 +375,14 @@ export function SplitTool({ lang }: Props) {
                   <p className="mt-2 text-[11px] text-slate-500">
                     {Math.round(crop.rect.w * 100)}% × {Math.round(crop.rect.h * 100)}%
                   </p>
-                  <button type="button" onClick={() => removeCrop(crop.id)} className="mt-2 text-xs font-medium text-rose-600">
-                    {t.remove}
-                  </button>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <button type="button" onClick={() => void sendCropToClipboard(crop, index)} disabled={sending === crop.id} className="text-xs font-medium text-violet-700 disabled:opacity-50">
+                      {t.toClipboard}
+                    </button>
+                    <button type="button" onClick={() => removeCrop(crop.id)} className="text-xs font-medium text-rose-600">
+                      {t.remove}
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -314,6 +398,12 @@ export function SplitTool({ lang }: Props) {
             </label>
           </div>
         </div>
+
+        <ClipboardPanel
+          lang={lang}
+          onUse={useClipboardImage}
+          useLabel={t.clipboardUse}
+        />
       </div>
 
       <ExportPanel

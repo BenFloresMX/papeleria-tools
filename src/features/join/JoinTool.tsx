@@ -1,6 +1,9 @@
 ﻿import { useCallback, useEffect, useRef, useState } from "react";
+import { ClipboardPanel } from "../../components/ClipboardPanel";
 import { ExportPanel, type ExportFormat } from "../../components/ExportPanel";
 import { ImageUploader } from "../../components/ImageUploader";
+import { useClipboard } from "../../context/clipboard";
+import { dataUrlToLoadedImage, type ClipboardItem } from "../../lib/clipboard";
 import { exportCanvas } from "../../lib/export";
 import type { LoadedImage } from "../../lib/files";
 import { getPaperSize, type PaperSizeId } from "../../lib/sheets";
@@ -41,6 +44,7 @@ export function JoinTool({ lang }: Props) {
   const [marginPct, setMarginPct] = useState(4);
   const [gapPct, setGapPct] = useState(2);
   const [isExporting, setIsExporting] = useState(false);
+  const { add: addToClipboard } = useClipboard();
   const previewRef = useRef<HTMLCanvasElement | null>(null);
 
   const t = {
@@ -61,6 +65,8 @@ export function JoinTool({ lang }: Props) {
       clear: "Quitar todas",
       moveLeft: "Mover a la izquierda",
       moveRight: "Mover a la derecha",
+      clipboardUse: "Agregar al trabajo",
+      toClipboard: "Enviar resultado al portapapeles",
     },
     en: {
       upload: "Upload 2 or more images (JPG, PNG, WebP)",
@@ -79,6 +85,8 @@ export function JoinTool({ lang }: Props) {
       clear: "Clear all",
       moveLeft: "Move left",
       moveRight: "Move right",
+      clipboardUse: "Add to work",
+      toClipboard: "Send result to clipboard",
     },
   }[lang];
 
@@ -153,6 +161,23 @@ export function JoinTool({ lang }: Props) {
     } finally {
       setIsExporting(false);
     }
+  }
+
+  async function useClipboardImage(item: ClipboardItem) {
+    const loaded = await dataUrlToLoadedImage(item);
+    setImages((prev) => [...prev, loaded]);
+  }
+
+  function sendResultToClipboard() {
+    const canvas = previewRef.current;
+    if (!canvas) return;
+    addToClipboard({
+      name: `${filename || "union"}.png`,
+      dataUrl: canvas.toDataURL("image/png"),
+      width: canvas.width,
+      height: canvas.height,
+      source: "join",
+    });
   }
 
   const layoutOptions: Array<{ value: Layout; label: string }> = [
@@ -232,6 +257,23 @@ export function JoinTool({ lang }: Props) {
             </label>
           </div>
         </div>
+
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={sendResultToClipboard}
+            disabled={images.length === 0}
+            className="rounded-lg border border-violet-200 bg-violet-50 px-4 py-2 text-sm text-violet-800 disabled:opacity-50"
+          >
+            {t.toClipboard}
+          </button>
+        </div>
+
+        <ClipboardPanel
+          lang={lang}
+          onUse={useClipboardImage}
+          useLabel={t.clipboardUse}
+        />
 
         <div className="overflow-x-auto rounded-xl border border-slate-200 bg-slate-100 p-4">
           {images.length === 0 ? (

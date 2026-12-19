@@ -1,9 +1,13 @@
 ﻿import { useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
+import { ClipboardPanel } from "../../components/ClipboardPanel";
 import { ExportPanel, type ExportFormat } from "../../components/ExportPanel";
 import { ImageUploader } from "../../components/ImageUploader";
+import { useClipboard } from "../../context/clipboard";
+import { dataUrlToLoadedImage, extractCrop, type ClipboardItem } from "../../lib/clipboard";
+import { detectRegion } from "../../lib/detect";
 import { exportCanvas } from "../../lib/export";
-import type { LoadedImage } from "../../lib/files";
+import { revokeLoadedImage, type LoadedImage } from "../../lib/files";
 import { getPaperSize, type PaperSizeId } from "../../lib/sheets";
 import { mmToPx } from "../../lib/units";
 
@@ -75,6 +79,9 @@ export function CredentialTool({ lang }: Props) {
   const [filename, setFilename] = useState("credencial");
   const [layout, setLayout] = useState<"vertical" | "horizontal">("vertical");
   const [isExporting, setIsExporting] = useState(false);
+  const [detectingSide, setDetectingSide] = useState<"front" | "back" | null>(null);
+  const [importTarget, setImportTarget] = useState<"front" | "back">("front");
+  const { add: addToClipboard } = useClipboard();
   const previewRef = useRef<HTMLCanvasElement | null>(null);
 
   const t = {
@@ -88,6 +95,14 @@ export function CredentialTool({ lang }: Props) {
       horizontal: "Lado a lado",
       privacy: "Privacidad: tus imágenes se procesan en tu dispositivo y no se suben a ningún servidor.",
       empty: "Sube frente y reverso para ver la vista previa.",
+      autoDetect: "Auto-detectar",
+      detecting: "Detectando...",
+      toClipboard: "Enviar al portapapeles",
+      importTo: "Importar desde el portapapeles a:",
+      frontShort: "Frente",
+      backShort: "Reverso",
+      clipboardUse: "Usar",
+      detectError: "No se pudo detectar la credencial automáticamente.",
     },
     en: {
       title: "ID front and back",
@@ -99,6 +114,14 @@ export function CredentialTool({ lang }: Props) {
       horizontal: "Side by side",
       privacy: "Privacy: your images are processed on your device and are not uploaded to any server.",
       empty: "Upload front and back to see the preview.",
+      autoDetect: "Auto-detect",
+      detecting: "Detecting...",
+      toClipboard: "Send to clipboard",
+      importTo: "Import from clipboard to:",
+      frontShort: "Front",
+      backShort: "Back",
+      clipboardUse: "Use",
+      detectError: "Could not auto-detect the ID card.",
     },
   }[lang];
 
@@ -111,6 +134,46 @@ export function CredentialTool({ lang }: Props) {
   // initialize rect when image loads
   useEffect(() => { setFrontRect({ x: 0.1, y: 0.2, w: 0.8, h: 0.5 }); }, [frontImg?.url]);
   useEffect(() => { setBackRect({ x: 0.1, y: 0.2, w: 0.8, h: 0.5 }); }, [backImg?.url]);
+
+  async function autoDetect(side: "front" | "back") {
+    const source = side === "front" ? frontImg : backImg;
+    if (!source) return;
+    setDetectingSide(side);
+    try {
+      const detected = await detectRegion(source.url, { targetRatio: ID_RATIO });
+      if (side === "front") setFrontRect(detected);
+      else setBackRect(detected);
+    } catch {
+      window.alert(t.detectError);
+    } finally {
+      setDetectingSide(null);
+    }
+  }
+
+  async function sendToClipboard(side: "front" | "back") {
+    const source = side === "front" ? frontImg : backImg;
+    const rect = side === "front" ? frontRect : backRect;
+    if (!source) return;
+    const { dataUrl, width, height } = await extractCrop(source.url, rect);
+    addToClipboard({
+      name: `credencial-${side}.png`,
+      dataUrl,
+      width,
+      height,
+      source: "credential",
+    });
+  }
+
+  async function useClipboardImage(item: ClipboardItem) {
+    const loaded = await dataUrlToLoadedImage(item);
+    if (importTarget === "front") {
+      if (front[0]) revokeLoadedImage(front[0]);
+      setFront([loaded]);
+    } else {
+      if (back[0]) revokeLoadedImage(back[0]);
+      setBack([loaded]);
+    }
+  }
 
   async function drawId(ctx: CanvasRenderingContext2D, imgData: LoadedImage, rect: Rect, x: number, y: number, boxW: number, boxH: number) {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => { const el = new Image(); el.onload = () => resolve(el); el.onerror = reject; el.src = imgData.url; });
@@ -184,11 +247,54 @@ export function CredentialTool({ lang }: Props) {
         <div className="grid gap-4 md:grid-cols-2">
           <div className="space-y-3">
             <ImageUploader images={front} onChange={setFront} label={t.front} />
-            {frontImg ? <div className="rounded-xl border border-slate-200 bg-slate-100 p-3"><CropBox image={frontImg} rect={frontRect} setRect={setFrontRect} /></div> : null}
+            {frontImg ? (
+              <div className="space-y-2">
+                <div className="rounded-xl border border-slate-200 bg-slate-100 p-3"><CropBox image={frontImg} rect={frontRect} setRect={setFrontRect} /></div>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" onClick={() => void autoDetect("front")} disabled={detectingSide === "front"} className="rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-xs text-violet-800 disabled:opacity-50">
+                    {detectingSide === "front" ? t.detecting : t.autoDetect}
+                  </button>
+                  <button type="button" onClick={() => void sendToClipboard("front")} className="rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-700">
+                    {t.toClipboard}
+                  </button>
+                </div>
+              </div>
+            ) : null}
           </div>
           <div className="space-y-3">
             <ImageUploader images={back} onChange={setBack} label={t.back} />
-            {backImg ? <div className="rounded-xl border border-slate-200 bg-slate-100 p-3"><CropBox image={backImg} rect={backRect} setRect={setBackRect} /></div> : null}
+            {backImg ? (
+              <div className="space-y-2">
+                <div className="rounded-xl border border-slate-200 bg-slate-100 p-3"><CropBox image={backImg} rect={backRect} setRect={setBackRect} /></div>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" onClick={() => void autoDetect("back")} disabled={detectingSide === "back"} className="rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-xs text-violet-800 disabled:opacity-50">
+                    {detectingSide === "back" ? t.detecting : t.autoDetect}
+                  </button>
+                  <button type="button" onClick={() => void sendToClipboard("back")} className="rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-700">
+                    {t.toClipboard}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-5">
+          <p className="text-sm font-medium text-slate-800">{t.importTo}</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {(["front", "back"] as const).map((side) => (
+              <button
+                key={side}
+                type="button"
+                onClick={() => setImportTarget(side)}
+                className={`rounded-lg border px-3 py-2 text-xs ${importTarget === side ? "border-violet-600 bg-violet-50 text-violet-800" : "border-slate-300 text-slate-600"}`}
+              >
+                {side === "front" ? t.frontShort : t.backShort}
+              </button>
+            ))}
+          </div>
+          <div className="mt-3">
+            <ClipboardPanel lang={lang} onUse={useClipboardImage} useLabel={t.clipboardUse} />
           </div>
         </div>
 

@@ -1,9 +1,12 @@
 ﻿import { useCallback, useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
+import { ClipboardPanel } from "../../components/ClipboardPanel";
 import { ExportPanel, type ExportFormat } from "../../components/ExportPanel";
 import { ImageUploader } from "../../components/ImageUploader";
+import { useClipboard } from "../../context/clipboard";
+import { dataUrlToLoadedImage, type ClipboardItem } from "../../lib/clipboard";
 import { exportCanvas } from "../../lib/export";
-import type { LoadedImage } from "../../lib/files";
+import { revokeLoadedImage, type LoadedImage } from "../../lib/files";
 import { getPaperSize, type PaperSizeId } from "../../lib/sheets";
 import { mmToPx } from "../../lib/units";
 
@@ -35,6 +38,7 @@ export function ResizeTool({ lang }: Props) {
   const [alignV, setAlignV] = useState<AlignV>("middle");
   const [marginMm, setMarginMm] = useState(5);
   const [isExporting, setIsExporting] = useState(false);
+  const { add: addToClipboard } = useClipboard();
   const previewRef = useRef<HTMLCanvasElement | null>(null);
   const dragRef = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
   const image = images[0] ?? null;
@@ -47,6 +51,7 @@ export function ResizeTool({ lang }: Props) {
       hint: "Arrastra la imagen sobre la hoja para moverla. La imagen se mantiene dentro de los márgenes.",
       empty: "Sube una imagen para ver la vista previa.", margin: "Márgenes de hoja", align: "Alineación",
       center: "Centrar", marginAlign: "Al margen", alignHelp: "Centrar: coloca la imagen al centro. Al margen: alinea la imagen al margen del área de impresión.",
+      clipboardUse: "Usar como imagen", toClipboard: "Enviar resultado al portapapeles",
     },
     en: {
       title: "Resize on sheet", upload: "Upload an image", mode: "Sizing mode", metric: "Metric sizing", free: "Free sizing",
@@ -55,6 +60,7 @@ export function ResizeTool({ lang }: Props) {
       hint: "Drag the image on the sheet to move it. The image stays inside the margins.",
       empty: "Upload an image to see the preview.", margin: "Sheet margins", align: "Alignment",
       center: "Center", marginAlign: "To margin", alignHelp: "Center: places the image in the center. To margin: aligns the image to the printable margin edge.",
+      clipboardUse: "Use as image", toClipboard: "Send result to clipboard",
     },
   }[lang];
 
@@ -234,6 +240,24 @@ export function ResizeTool({ lang }: Props) {
 
   function align(h: AlignH, v: AlignV) { setAlignH(h); setAlignV(v); setOffsetX(0); setOffsetY(0); }
 
+  async function useClipboardImage(item: ClipboardItem) {
+    const loaded = await dataUrlToLoadedImage(item);
+    if (images[0]) revokeLoadedImage(images[0]);
+    setImages([loaded]);
+  }
+
+  function sendResultToClipboard() {
+    const canvas = previewRef.current;
+    if (!canvas) return;
+    addToClipboard({
+      name: `${filename || "imagen-ajustada"}.png`,
+      dataUrl: canvas.toDataURL("image/png"),
+      width: canvas.width,
+      height: canvas.height,
+      source: "resize",
+    });
+  }
+
   async function handleExport() {
     if (!image) return;
     setIsExporting(true);
@@ -316,6 +340,16 @@ export function ResizeTool({ lang }: Props) {
             <button type="button" onClick={fillArea} className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700">{t.fill}</button>
           </div>
         </div>
+
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={sendResultToClipboard} disabled={!image} className="rounded-lg border border-violet-200 bg-violet-50 px-4 py-2 text-sm text-violet-800 disabled:opacity-50">{t.toClipboard}</button>
+        </div>
+
+        <ClipboardPanel
+          lang={lang}
+          onUse={useClipboardImage}
+          useLabel={t.clipboardUse}
+        />
 
         <div className="overflow-auto rounded-xl border border-slate-200 bg-slate-100 p-4">
           {image ? (
