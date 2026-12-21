@@ -1,12 +1,13 @@
 ﻿import { useCallback, useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { ClipboardPanel } from "../../components/ClipboardPanel";
+
 import { ExportPanel, type ExportFormat } from "../../components/ExportPanel";
 import { ImageUploader } from "../../components/ImageUploader";
 import { useClipboard } from "../../context/clipboard";
-import { dataUrlToLoadedImage, type ClipboardItem } from "../../lib/clipboard";
+import { useWorkspace } from "../../context/workspace";
+
 import { exportCanvas } from "../../lib/export";
-import { revokeLoadedImage, type LoadedImage } from "../../lib/files";
+
 import { getPaperSize, type PaperSizeId } from "../../lib/sheets";
 import { mmToPx } from "../../lib/units";
 
@@ -20,7 +21,7 @@ const unitToMm = (value: number, unit: Unit) => (unit === "cm" ? value * 10 : va
 const mmToUnit = (mm: number, unit: Unit) => (unit === "cm" ? mm / 10 : mm / 25.4);
 
 export function ResizeTool({ lang }: Props) {
-  const [images, setImages] = useState<LoadedImage[]>([]);
+  const { images, setImages } = useWorkspace();
   const [paperSize, setPaperSize] = useState<PaperSizeId>("letter");
   const [orientation, setOrientation] = useState<"portrait" | "landscape">("portrait");
   const [format, setFormat] = useState<ExportFormat>("pdf");
@@ -30,6 +31,8 @@ export function ResizeTool({ lang }: Props) {
   const [scalePct, setScalePct] = useState(100);
   const [metricW, setMetricW] = useState(10);
   const [metricH, setMetricH] = useState(10);
+  const [metricWDraft, setMetricWDraft] = useState("10");
+  const [metricHDraft, setMetricHDraft] = useState("10");
   const [metricUnit, setMetricUnit] = useState<Unit>("cm");
   const [lockAspect, setLockAspect] = useState(true);
   const [offsetX, setOffsetX] = useState(0); // offset from aligned base (preview px)
@@ -67,6 +70,9 @@ export function ResizeTool({ lang }: Props) {
   const paper = getPaperSize(paperSize);
   const sheetWmm = orientation === "portrait" ? paper.widthMm : paper.heightMm;
   const sheetHmm = orientation === "portrait" ? paper.heightMm : paper.widthMm;
+
+  useEffect(() => { setMetricWDraft(String(metricW)); }, [metricW]);
+  useEffect(() => { setMetricHDraft(String(metricH)); }, [metricH]);
 
   useEffect(() => {
     if (!image) return;
@@ -240,20 +246,30 @@ export function ResizeTool({ lang }: Props) {
 
   function align(h: AlignH, v: AlignV) { setAlignH(h); setAlignV(v); setOffsetX(0); setOffsetY(0); }
 
-  async function useClipboardImage(item: ClipboardItem) {
-    const loaded = await dataUrlToLoadedImage(item);
-    if (images[0]) revokeLoadedImage(images[0]);
-    setImages([loaded]);
-  }
-
-  function sendResultToClipboard() {
-    const canvas = previewRef.current;
-    if (!canvas) return;
+  async function sendResultToClipboard() {
+    if (!image) return;
+    // Exportar solo la imagen redimensionada (no la hoja completa).
+    const sheetWpx = Math.round(mmToPx(sheetWmm, 96));
+    const layout = getDrawSize(sheetWpx);
+    const outW = Math.max(1, Math.round(layout.drawW));
+    const outH = Math.max(1, Math.round(layout.drawH));
+    const canvas = document.createElement("canvas");
+    canvas.width = outW;
+    canvas.height = outH;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = reject;
+      el.src = image.url;
+    });
+    ctx.drawImage(img, 0, 0, outW, outH);
     addToClipboard({
       name: `${filename || "imagen-ajustada"}.png`,
       dataUrl: canvas.toDataURL("image/png"),
-      width: canvas.width,
-      height: canvas.height,
+      width: outW,
+      height: outH,
       source: "resize",
     });
   }
@@ -275,7 +291,7 @@ export function ResizeTool({ lang }: Props) {
     <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
       <div className="space-y-5">
         <h2 className="text-2xl font-semibold text-slate-900">{t.title}</h2>
-        <ImageUploader images={images} onChange={setImages} label={t.upload} />
+        <ImageUploader images={images} onChange={setImages} multiple label={t.upload} />
 
         <div className="rounded-2xl border border-slate-200 bg-white p-5">
           <p className="text-sm text-slate-600">{t.hint}</p>
@@ -292,10 +308,28 @@ export function ResizeTool({ lang }: Props) {
             <div className="mt-4 space-y-4">
               <div className="grid gap-4 sm:grid-cols-[1fr_1fr_auto]">
                 <label className="block text-sm text-slate-700">{t.width}
-                  <input type="number" min={0.1} step={0.1} value={metricW} onChange={(e) => updateMetricWidth(Number(e.target.value) || 0.1)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                  <input
+                    type="number"
+                    min={0.1}
+                    step={0.1}
+                    value={metricWDraft}
+                    onChange={(e) => setMetricWDraft(e.target.value)}
+                    onBlur={() => { const v = parseFloat(metricWDraft); if (Number.isFinite(v) && v > 0) updateMetricWidth(v); else setMetricWDraft(String(metricW)); }}
+                    onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
                 </label>
                 <label className="block text-sm text-slate-700">{t.height}
-                  <input type="number" min={0.1} step={0.1} value={metricH} onChange={(e) => updateMetricHeight(Number(e.target.value) || 0.1)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                  <input
+                    type="number"
+                    min={0.1}
+                    step={0.1}
+                    value={metricHDraft}
+                    onChange={(e) => setMetricHDraft(e.target.value)}
+                    onBlur={() => { const v = parseFloat(metricHDraft); if (Number.isFinite(v) && v > 0) updateMetricHeight(v); else setMetricHDraft(String(metricH)); }}
+                    onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
                 </label>
                 <label className="block text-sm text-slate-700">{t.unit}
                   <select value={metricUnit} onChange={(e) => updateUnit(e.target.value as Unit)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
@@ -345,11 +379,6 @@ export function ResizeTool({ lang }: Props) {
           <button type="button" onClick={sendResultToClipboard} disabled={!image} className="rounded-lg border border-violet-200 bg-violet-50 px-4 py-2 text-sm text-violet-800 disabled:opacity-50">{t.toClipboard}</button>
         </div>
 
-        <ClipboardPanel
-          lang={lang}
-          onUse={useClipboardImage}
-          useLabel={t.clipboardUse}
-        />
 
         <div className="overflow-auto rounded-xl border border-slate-200 bg-slate-100 p-4">
           {image ? (

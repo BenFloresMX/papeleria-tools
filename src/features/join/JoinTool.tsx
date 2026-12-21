@@ -1,11 +1,12 @@
 ﻿import { useCallback, useEffect, useRef, useState } from "react";
-import { ClipboardPanel } from "../../components/ClipboardPanel";
+
 import { ExportPanel, type ExportFormat } from "../../components/ExportPanel";
 import { ImageUploader } from "../../components/ImageUploader";
 import { useClipboard } from "../../context/clipboard";
-import { dataUrlToLoadedImage, type ClipboardItem } from "../../lib/clipboard";
+import { useWorkspace } from "../../context/workspace";
+
 import { exportCanvas } from "../../lib/export";
-import type { LoadedImage } from "../../lib/files";
+
 import { getPaperSize, type PaperSizeId } from "../../lib/sheets";
 import { mmToPx } from "../../lib/units";
 
@@ -34,7 +35,7 @@ function getGrid(count: number, layout: Layout): { cols: number; rows: number } 
 }
 
 export function JoinTool({ lang }: Props) {
-  const [images, setImages] = useState<LoadedImage[]>([]);
+  const { images, setImages } = useWorkspace();
   const [paperSize, setPaperSize] = useState<PaperSizeId>("letter");
   const [orientation, setOrientation] = useState<"portrait" | "landscape">("portrait");
   const [format, setFormat] = useState<ExportFormat>("pdf");
@@ -163,11 +164,6 @@ export function JoinTool({ lang }: Props) {
     }
   }
 
-  async function useClipboardImage(item: ClipboardItem) {
-    const loaded = await dataUrlToLoadedImage(item);
-    setImages((prev) => [...prev, loaded]);
-  }
-
   function sendResultToClipboard() {
     const canvas = previewRef.current;
     if (!canvas) return;
@@ -269,11 +265,6 @@ export function JoinTool({ lang }: Props) {
           </button>
         </div>
 
-        <ClipboardPanel
-          lang={lang}
-          onUse={useClipboardImage}
-          useLabel={t.clipboardUse}
-        />
 
         <div className="overflow-x-auto rounded-xl border border-slate-200 bg-slate-100 p-4">
           {images.length === 0 ? (

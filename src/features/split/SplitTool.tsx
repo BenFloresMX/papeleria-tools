@@ -1,17 +1,14 @@
 ﻿import { useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { ClipboardPanel } from "../../components/ClipboardPanel";
+
 import { ExportPanel, type ExportFormat } from "../../components/ExportPanel";
 import { ImageUploader } from "../../components/ImageUploader";
 import { useClipboard } from "../../context/clipboard";
-import {
-  dataUrlToLoadedImage,
-  extractCrop,
-  type ClipboardItem,
-} from "../../lib/clipboard";
+import { useWorkspace } from "../../context/workspace";
+import { extractCrop } from "../../lib/clipboard";
 import { detectRegion } from "../../lib/detect";
 import { canvasToBlob, downloadBlob } from "../../lib/export";
-import { revokeLoadedImage, type LoadedImage } from "../../lib/files";
+
 import { getPaperSize, type PaperSizeId } from "../../lib/sheets";
 import { mmToPoints, mmToPx } from "../../lib/units";
 
@@ -52,7 +49,7 @@ function CropThumb({ imageUrl, rect }: { imageUrl: string; rect: Rect }) {
 }
 
 export function SplitTool({ lang }: Props) {
-  const [images, setImages] = useState<LoadedImage[]>([]);
+  const { images, setImages } = useWorkspace();
   const [crops, setCrops] = useState<Crop[]>([]);
   const [rect, setRect] = useState<Rect>({ x: 0.1, y: 0.1, w: 0.8, h: 0.8 }); // normalized
   const [paperSize, setPaperSize] = useState<PaperSizeId>("letter");
@@ -214,11 +211,6 @@ export function SplitTool({ lang }: Props) {
     }
   }
 
-  async function useClipboardImage(item: ClipboardItem) {
-    const loaded = await dataUrlToLoadedImage(item);
-    if (images[0]) revokeLoadedImage(images[0]);
-    setImages([loaded]);
-  }
 
   async function renderCropToCanvas(crop: Crop, targetDpi: number) {
     if (!image) throw new Error("No image");
@@ -299,7 +291,7 @@ export function SplitTool({ lang }: Props) {
     <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
       <div className="space-y-5">
         <h2 className="text-2xl font-semibold text-slate-900">{t.title}</h2>
-        <ImageUploader images={images} onChange={setImages} label={t.upload} />
+        <ImageUploader images={images} onChange={setImages} multiple label={t.upload} />
 
         <div className="rounded-2xl border border-slate-200 bg-white p-5">
           <p className="text-sm text-slate-600">{t.hint}</p>
@@ -399,11 +391,6 @@ export function SplitTool({ lang }: Props) {
           </div>
         </div>
 
-        <ClipboardPanel
-          lang={lang}
-          onUse={useClipboardImage}
-          useLabel={t.clipboardUse}
-        />
       </div>
 
       <ExportPanel

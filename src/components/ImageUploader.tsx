@@ -1,6 +1,6 @@
 ﻿import type { ChangeEvent } from "react";
 import type { LoadedImage } from "../lib/files";
-import { loadImageFile, revokeLoadedImage } from "../lib/files";
+import { loadImageFile, revokeLoadedImage, rotateLoadedImage } from "../lib/files";
 
 type Props = {
   images: LoadedImage[];
@@ -11,6 +11,7 @@ type Props = {
   clearLabel?: string;
   moveLeftLabel?: string;
   moveRightLabel?: string;
+  rotateLabel?: string;
 };
 
 export function ImageUploader({
@@ -22,6 +23,7 @@ export function ImageUploader({
   clearLabel = "Quitar todas",
   moveLeftLabel = "Mover izquierda",
   moveRightLabel = "Mover derecha",
+  rotateLabel = "Rotar",
 }: Props) {
   async function handleFiles(e: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files ?? []);
@@ -57,6 +59,13 @@ export function ImageUploader({
     const next = [...images];
     const [item] = next.splice(index, 1);
     next.splice(target, 0, item);
+    onChange(next);
+  }
+
+  async function rotate(index: number) {
+    const rotated = await rotateLoadedImage(images[index], 90);
+    const next = [...images];
+    next[index] = rotated;
     onChange(next);
   }
 
@@ -101,8 +110,17 @@ export function ImageUploader({
                   </button>
                   <button
                     type="button"
+                    onClick={() => void rotate(index)}
+                    className="rounded px-1.5 py-1 text-[10px] font-medium text-violet-700 hover:bg-violet-100 active:bg-violet-200"
+                    aria-label={rotateLabel}
+                    title={rotateLabel}
+                  >
+                    ↻
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => removeImage(index)}
-                    className="rounded px-1.5 py-1 text-[10px] font-medium text-rose-600 hover:bg-rose-50"
+                    className="rounded px-1.5 py-1 text-[10px] font-medium text-rose-600 hover:bg-rose-50 active:bg-rose-100"
                     aria-label={removeLabel}
                     title={removeLabel}
                   >

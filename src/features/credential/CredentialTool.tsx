@@ -1,13 +1,14 @@
 ﻿import { useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { ClipboardPanel } from "../../components/ClipboardPanel";
+
 import { ExportPanel, type ExportFormat } from "../../components/ExportPanel";
 import { ImageUploader } from "../../components/ImageUploader";
 import { useClipboard } from "../../context/clipboard";
-import { dataUrlToLoadedImage, extractCrop, type ClipboardItem } from "../../lib/clipboard";
+import { useWorkspace } from "../../context/workspace";
+import { extractCrop } from "../../lib/clipboard";
 import { detectRegion } from "../../lib/detect";
 import { exportCanvas } from "../../lib/export";
-import { revokeLoadedImage, type LoadedImage } from "../../lib/files";
+import type { LoadedImage } from "../../lib/files";
 import { getPaperSize, type PaperSizeId } from "../../lib/sheets";
 import { mmToPx } from "../../lib/units";
 
@@ -19,9 +20,9 @@ const ID_RATIO = 85.6 / 53.98; // width / height
 
 function CropBox({ image, rect, setRect }: { image: LoadedImage; rect: Rect; setRect: (r: Rect) => void }) {
   const imgRef = useRef<HTMLImageElement | null>(null);
-  const dragRef = useRef<{ mode: "move" | "se"; startX: number; startY: number; startRect: Rect } | null>(null);
+  const dragRef = useRef<{ mode: "move" | "nw" | "ne" | "sw" | "se"; startX: number; startY: number; startRect: Rect } | null>(null);
 
-  function onPointerDown(mode: "move" | "se", e: ReactPointerEvent) {
+  function onPointerDown(mode: "move" | "nw" | "ne" | "sw" | "se", e: ReactPointerEvent) {
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
     dragRef.current = { mode, startX: e.clientX, startY: e.clientY, startRect: rect };
@@ -32,20 +33,36 @@ function CropBox({ image, rect, setRect }: { image: LoadedImage; rect: Rect; set
     const dx = (e.clientX - drag.startX) / b.width;
     const dy = (e.clientY - drag.startY) / b.height;
     const r = { ...drag.startRect };
-    const minW = 0.15;
+    const minW = 0.12;
+    const imgRatio = el.naturalWidth / el.naturalHeight;
+    const applySize = (nw: number, anchor: "nw" | "ne" | "sw" | "se") => {
+      const clampedW = clamp(nw, minW, 1);
+      const nh = (clampedW * imgRatio) / ID_RATIO;
+      const clampedH = clamp(nh, 0.08, 1);
+      const finalW = clamp((clampedH * ID_RATIO) / imgRatio, minW, 1);
+      const finalH = (finalW * imgRatio) / ID_RATIO;
+      let nx = r.x;
+      let ny = r.y;
+      if (anchor === "se") { nx = r.x; ny = r.y; }
+      if (anchor === "sw") { nx = r.x + r.w - finalW; ny = r.y; }
+      if (anchor === "ne") { nx = r.x; ny = r.y + r.h - finalH; }
+      if (anchor === "nw") { nx = r.x + r.w - finalW; ny = r.y + r.h - finalH; }
+      r.x = clamp(nx, 0, 1 - finalW);
+      r.y = clamp(ny, 0, 1 - finalH);
+      r.w = finalW;
+      r.h = finalH;
+    };
+
     if (drag.mode === "move") {
       r.x = clamp(r.x + dx, 0, 1 - r.w);
       r.y = clamp(r.y + dy, 0, 1 - r.h);
-    } else {
-      // resize keeping ID ratio (relative to image box)
-      const nw = clamp(r.w + dx, minW, 1 - r.x);
-      // compute height in normalized units using image aspect to keep real ID ratio
-      const imgRatio = el.naturalWidth / el.naturalHeight;
-      const nh = clamp((nw * imgRatio) / ID_RATIO, 0.1, 1 - r.y);
-      // adjust width back if height hit limit
-      const nw2 = clamp((nh * ID_RATIO) / imgRatio, minW, 1 - r.x);
-      r.w = nw2; r.h = nh;
+      setRect(r);
+      return;
     }
+    if (drag.mode === "se") applySize(r.w + dx, "se");
+    else if (drag.mode === "sw") applySize(r.w - dx, "sw");
+    else if (drag.mode === "ne") applySize(r.w + dx, "ne");
+    else if (drag.mode === "nw") applySize(r.w - dx, "nw");
     setRect(r);
   }
   function onPointerUp() { dragRef.current = null; }
@@ -60,16 +77,25 @@ function CropBox({ image, rect, setRect }: { image: LoadedImage; rect: Rect; set
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
       >
-        <button type="button" className="absolute right-0 bottom-0 h-5 w-5 translate-x-1/2 translate-y-1/2 rounded-full border-2 border-violet-600 bg-white shadow" style={{ touchAction: "none" }}
-          onPointerDown={(e) => { e.stopPropagation(); onPointerDown("se", e); }} onPointerMove={onPointerMove} onPointerUp={onPointerUp} aria-label="resize" />
+        {(["nw", "ne", "sw", "se"] as const).map((corner) => (
+          <button
+            key={corner}
+            type="button"
+            className="absolute h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-violet-600 bg-white shadow"
+            style={{ left: corner.includes("w") ? "0%" : "100%", top: corner.includes("n") ? "0%" : "100%", touchAction: "none" }}
+            onPointerDown={(e) => { e.stopPropagation(); onPointerDown(corner, e); }}
+            onPointerMove={onPointerMove}
+            onPointerUp={onPointerUp}
+            aria-label={corner}
+          />
+        ))}
       </div>
     </div>
   );
 }
 
 export function CredentialTool({ lang }: Props) {
-  const [front, setFront] = useState<LoadedImage[]>([]);
-  const [back, setBack] = useState<LoadedImage[]>([]);
+  const { front, setFront, back, setBack } = useWorkspace();
   const [frontRect, setFrontRect] = useState<Rect>({ x: 0.1, y: 0.2, w: 0.8, h: 0.5 });
   const [backRect, setBackRect] = useState<Rect>({ x: 0.1, y: 0.2, w: 0.8, h: 0.5 });
   const [paperSize, setPaperSize] = useState<PaperSizeId>("letter");
@@ -80,7 +106,6 @@ export function CredentialTool({ lang }: Props) {
   const [layout, setLayout] = useState<"vertical" | "horizontal">("vertical");
   const [isExporting, setIsExporting] = useState(false);
   const [detectingSide, setDetectingSide] = useState<"front" | "back" | null>(null);
-  const [importTarget, setImportTarget] = useState<"front" | "back">("front");
   const { add: addToClipboard } = useClipboard();
   const previewRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -164,30 +189,18 @@ export function CredentialTool({ lang }: Props) {
     });
   }
 
-  async function useClipboardImage(item: ClipboardItem) {
-    const loaded = await dataUrlToLoadedImage(item);
-    if (importTarget === "front") {
-      if (front[0]) revokeLoadedImage(front[0]);
-      setFront([loaded]);
-    } else {
-      if (back[0]) revokeLoadedImage(back[0]);
-      setBack([loaded]);
-    }
-  }
 
-  async function drawId(ctx: CanvasRenderingContext2D, imgData: LoadedImage, rect: Rect, x: number, y: number, boxW: number, boxH: number) {
+  async function drawId(ctx: CanvasRenderingContext2D, imgData: LoadedImage, rect: Rect, x: number, y: number, cardW: number, cardH: number) {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => { const el = new Image(); el.onload = () => resolve(el); el.onerror = reject; el.src = imgData.url; });
     const sx = rect.x * img.naturalWidth;
     const sy = rect.y * img.naturalHeight;
     const sw = rect.w * img.naturalWidth;
     const sh = rect.h * img.naturalHeight;
-    // fit crop into box preserving ratio
-    const scale = Math.min(boxW / sw, boxH / sh);
-    const dw = sw * scale;
-    const dh = sh * scale;
-    ctx.drawImage(img, sx, sy, sw, sh, x + (boxW - dw) / 2, y + (boxH - dh) / 2, dw, dh);
-    // border
-    ctx.strokeStyle = "#cbd5e1"; ctx.lineWidth = 1; ctx.strokeRect(x + (boxW - dw) / 2, y + (boxH - dh) / 2, dw, dh);
+    // Dibujar recorte al tamaño real de credencial (sin escalar a caja grande).
+    ctx.drawImage(img, sx, sy, sw, sh, x, y, cardW, cardH);
+    ctx.strokeStyle = "#94a3b8";
+    ctx.lineWidth = Math.max(1, cardW * 0.01);
+    ctx.strokeRect(x, y, cardW, cardH);
   }
 
   useEffect(() => {
@@ -198,18 +211,27 @@ export function CredentialTool({ lang }: Props) {
     const ctx = canvas.getContext("2d"); if (!ctx) return;
     (async () => {
       ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, width, height);
-      const margin = width * 0.06;
-      const gap = width * 0.04;
-      const innerW = width - margin * 2;
-      const innerH = height - margin * 2;
+      const margin = mmToPx(10, 96);
+      const gap = mmToPx(6, 96);
+      // Tamaño real de credencial ID-1
+      const cardW = mmToPx(85.6, 96);
+      const cardH = mmToPx(53.98, 96);
       const items: Array<{ img: LoadedImage; rect: Rect }> = [];
       if (frontImg) items.push({ img: frontImg, rect: frontRect });
       if (backImg) items.push({ img: backImg, rect: backRect });
+      // Colocar en la parte superior, centrado horizontalmente (tamaño real).
       for (let i = 0; i < items.length; i++) {
-        let x = margin, y = margin, bw = innerW, bh = innerH;
-        if (layout === "vertical") { bh = (innerH - gap * (items.length - 1)) / items.length; y = margin + i * (bh + gap); }
-        else { bw = (innerW - gap * (items.length - 1)) / items.length; x = margin + i * (bw + gap); }
-        await drawId(ctx, items[i].img, items[i].rect, x, y, bw, bh);
+        let x = margin;
+        let y = margin;
+        if (layout === "vertical") {
+          x = (width - cardW) / 2;
+          y = margin + i * (cardH + gap);
+        } else {
+          const totalW = items.length * cardW + (items.length - 1) * gap;
+          x = (width - totalW) / 2 + i * (cardW + gap);
+          y = margin;
+        }
+        await drawId(ctx, items[i].img, items[i].rect, x, y, cardW, cardH);
       }
     })();
   }, [frontImg, backImg, frontRect, backRect, widthMm, heightMm, layout]);
@@ -223,16 +245,23 @@ export function CredentialTool({ lang }: Props) {
       canvas.height = Math.round(mmToPx(heightMm, dpi));
       const ctx = canvas.getContext("2d"); if (!ctx) throw new Error("No canvas");
       ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, canvas.width, canvas.height);
-      const margin = canvas.width * 0.06;
-      const gap = canvas.width * 0.04;
-      const innerW = canvas.width - margin * 2;
-      const innerH = canvas.height - margin * 2;
+      const margin = mmToPx(10, dpi);
+      const gap = mmToPx(6, dpi);
+      const cardW = mmToPx(85.6, dpi);
+      const cardH = mmToPx(53.98, dpi);
       const items = [{ img: frontImg, rect: frontRect }, { img: backImg, rect: backRect }];
       for (let i = 0; i < items.length; i++) {
-        let x = margin, y = margin, bw = innerW, bh = innerH;
-        if (layout === "vertical") { bh = (innerH - gap) / 2; y = margin + i * (bh + gap); }
-        else { bw = (innerW - gap) / 2; x = margin + i * (bw + gap); }
-        await drawId(ctx, items[i].img, items[i].rect, x, y, bw, bh);
+        let x = margin;
+        let y = margin;
+        if (layout === "vertical") {
+          x = (canvas.width - cardW) / 2;
+          y = margin + i * (cardH + gap);
+        } else {
+          const totalW = items.length * cardW + (items.length - 1) * gap;
+          x = (canvas.width - totalW) / 2 + i * (cardW + gap);
+          y = margin;
+        }
+        await drawId(ctx, items[i].img, items[i].rect, x, y, cardW, cardH);
       }
       await exportCanvas(canvas, format, filename || "credencial", widthMm, heightMm);
     } finally { setIsExporting(false); }
@@ -279,24 +308,6 @@ export function CredentialTool({ lang }: Props) {
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-5">
-          <p className="text-sm font-medium text-slate-800">{t.importTo}</p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {(["front", "back"] as const).map((side) => (
-              <button
-                key={side}
-                type="button"
-                onClick={() => setImportTarget(side)}
-                className={`rounded-lg border px-3 py-2 text-xs ${importTarget === side ? "border-violet-600 bg-violet-50 text-violet-800" : "border-slate-300 text-slate-600"}`}
-              >
-                {side === "front" ? t.frontShort : t.backShort}
-              </button>
-            ))}
-          </div>
-          <div className="mt-3">
-            <ClipboardPanel lang={lang} onUse={useClipboardImage} useLabel={t.clipboardUse} />
-          </div>
-        </div>
 
         <div className="rounded-2xl border border-slate-200 bg-white p-5">
           <p className="text-sm font-medium text-slate-800">{t.layout}</p>
