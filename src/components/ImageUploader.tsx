@@ -12,6 +12,11 @@ type Props = {
   moveLeftLabel?: string;
   moveRightLabel?: string;
   rotateLabel?: string;
+  hideMoveButtons?: boolean;
+  selectedIndex?: number | null;
+  onSelect?: (index: number) => void;
+  selectLabel?: string;
+  selectedLabel?: string;
 };
 
 export function ImageUploader({
@@ -24,6 +29,11 @@ export function ImageUploader({
   moveLeftLabel = "Mover izquierda",
   moveRightLabel = "Mover derecha",
   rotateLabel = "Rotar",
+  hideMoveButtons = false,
+  selectedIndex = null,
+  onSelect,
+  selectLabel = "Editar",
+  selectedLabel = "Editando",
 }: Props) {
   async function handleFiles(e: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files ?? []);
@@ -70,11 +80,11 @@ export function ImageUploader({
   }
 
   return (
-    <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-5">
-      <label className="block cursor-pointer">
+    <div className="min-w-0 max-w-full rounded-2xl border border-dashed border-slate-300 bg-white p-4 sm:p-5">
+      <label className="block min-w-0 cursor-pointer">
         <span className="text-sm font-medium text-slate-800">{label}</span>
         <input
-          className="mt-3 block w-full text-sm text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-violet-600 file:hover:bg-violet-700 file:px-4 file:py-2 file:text-white"
+          className="mt-3 block w-full min-w-0 max-w-full text-xs text-slate-600 file:mr-2 file:rounded-lg file:border-0 file:bg-violet-600 file:px-3 file:py-2 file:text-xs file:text-white sm:text-sm sm:file:mr-3 sm:file:px-4 sm:file:text-sm"
           type="file"
           accept="image/png,image/jpeg,image/webp"
           multiple={multiple}
@@ -82,32 +92,52 @@ export function ImageUploader({
         />
       </label>
       {images.length > 0 && (
-        <div className="mt-4">
-          <div className="mb-2 flex items-center justify-between gap-2">
+        <div className="mt-4 min-w-0">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-slate-500">{images.length} file(s)</p>
             <button type="button" onClick={clearAll} className="text-xs font-medium text-rose-600">
               {clearLabel}
             </button>
           </div>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="grid min-w-0 grid-cols-1 gap-3 min-[400px]:grid-cols-2 sm:grid-cols-4">
             {images.map((image, index) => (
-              <div key={`${image.name}-${index}`} className="rounded-lg border border-slate-200 bg-slate-50 p-1.5">
+              <div
+                key={`${image.name}-${index}`}
+                className={`min-w-0 rounded-lg border bg-slate-50 p-1.5 ${
+                  selectedIndex === index ? "border-violet-500 ring-2 ring-violet-400/60" : "border-slate-200"
+                }`}
+              >
                 <img
                   src={image.url}
                   alt={image.name}
-                  className="h-20 w-full rounded-md object-cover"
+                  className="h-20 w-full min-w-0 rounded-md object-cover"
                 />
-                <div className="mt-1.5 flex items-center justify-between gap-1">
-                  <button
-                    type="button"
-                    onClick={() => move(index, -1)}
-                    disabled={index === 0}
-                    className="rounded px-1.5 py-1 text-[10px] text-slate-600 hover:bg-slate-200 disabled:opacity-30"
-                    aria-label={moveLeftLabel}
-                    title={moveLeftLabel}
-                  >
-                    ◀
-                  </button>
+                <div className="mt-1.5 flex flex-wrap items-center justify-center gap-1">
+                  {!hideMoveButtons && (
+                    <button
+                      type="button"
+                      onClick={() => move(index, -1)}
+                      disabled={index === 0}
+                      className="rounded px-1.5 py-1 text-[10px] text-slate-600 hover:bg-slate-200 disabled:opacity-30"
+                      aria-label={moveLeftLabel}
+                      title={moveLeftLabel}
+                    >
+                      ◀
+                    </button>
+                  )}
+                  {onSelect ? (
+                    <button
+                      type="button"
+                      onClick={() => onSelect(index)}
+                      className={`min-w-0 truncate rounded px-2 py-1 text-[10px] font-medium ${
+                        selectedIndex === index
+                          ? "bg-violet-600 text-white"
+                          : "border border-violet-200 bg-violet-50 text-violet-800 hover:bg-violet-100 active:bg-violet-200"
+                      }`}
+                    >
+                      {selectedIndex === index ? `✓ ${selectedLabel}` : selectLabel}
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     onClick={() => void rotate(index)}
@@ -126,16 +156,18 @@ export function ImageUploader({
                   >
                     {removeLabel}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => move(index, 1)}
-                    disabled={index === images.length - 1}
-                    className="rounded px-1.5 py-1 text-[10px] text-slate-600 hover:bg-slate-200 disabled:opacity-30"
-                    aria-label={moveRightLabel}
-                    title={moveRightLabel}
-                  >
-                    ▶
-                  </button>
+                  {!hideMoveButtons && (
+                    <button
+                      type="button"
+                      onClick={() => move(index, 1)}
+                      disabled={index === images.length - 1}
+                      className="rounded px-1.5 py-1 text-[10px] text-slate-600 hover:bg-slate-200 disabled:opacity-30"
+                      aria-label={moveRightLabel}
+                      title={moveRightLabel}
+                    >
+                      ▶
+                    </button>
+                  )}
                 </div>
               </div>
             ))}

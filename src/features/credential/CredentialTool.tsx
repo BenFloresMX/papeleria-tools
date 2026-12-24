@@ -1,11 +1,13 @@
 ﻿import { useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 
+import { ClipboardPanel } from "../../components/ClipboardPanel";
 import { ExportPanel, type ExportFormat } from "../../components/ExportPanel";
+import { SheetStage } from "../../components/SheetStage";
 import { ImageUploader } from "../../components/ImageUploader";
 import { useClipboard } from "../../context/clipboard";
 import { useWorkspace } from "../../context/workspace";
-import { extractCrop } from "../../lib/clipboard";
+import { dataUrlToLoadedImage, extractCrop, type ClipboardItem } from "../../lib/clipboard";
 import { detectRegion } from "../../lib/detect";
 import { exportCanvas } from "../../lib/export";
 import type { LoadedImage } from "../../lib/files";
@@ -16,7 +18,10 @@ type Props = { lang: "es" | "en" };
 type Rect = { x: number; y: number; w: number; h: number };
 function clamp(n: number, min: number, max: number) { return Math.max(min, Math.min(max, n)); }
 
-const ID_RATIO = 85.6 / 53.98; // width / height
+// Tamaño real de la credencial del INE (ISO/IEC 7810 ID-1), en milímetros.
+const INE_CARD_WIDTH_MM = 85.6;
+const INE_CARD_HEIGHT_MM = 54;
+const ID_RATIO = INE_CARD_WIDTH_MM / INE_CARD_HEIGHT_MM; // width / height
 
 function CropBox({ image, rect, setRect }: { image: LoadedImage; rect: Rect; setRect: (r: Rect) => void }) {
   const imgRef = useRef<HTMLImageElement | null>(null);
@@ -189,6 +194,15 @@ export function CredentialTool({ lang }: Props) {
     });
   }
 
+  async function useClipboardImage(item: ClipboardItem) {
+    const loaded = await dataUrlToLoadedImage(item);
+    if (!frontImg) {
+      setFront([loaded]);
+    } else {
+      setBack([loaded]);
+    }
+  }
+
 
   async function drawId(ctx: CanvasRenderingContext2D, imgData: LoadedImage, rect: Rect, x: number, y: number, cardW: number, cardH: number) {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => { const el = new Image(); el.onload = () => resolve(el); el.onerror = reject; el.src = imgData.url; });
@@ -213,19 +227,19 @@ export function CredentialTool({ lang }: Props) {
       ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, width, height);
       const margin = mmToPx(10, 96);
       const gap = mmToPx(6, 96);
-      // Tamaño real de credencial ID-1
-      const cardW = mmToPx(85.6, 96);
-      const cardH = mmToPx(53.98, 96);
+      // Tamaño real de credencial del INE
+      const cardW = mmToPx(INE_CARD_WIDTH_MM, 96);
+      const cardH = mmToPx(INE_CARD_HEIGHT_MM, 96);
       const items: Array<{ img: LoadedImage; rect: Rect }> = [];
       if (frontImg) items.push({ img: frontImg, rect: frontRect });
       if (backImg) items.push({ img: backImg, rect: backRect });
-      // Colocar en la parte superior, centrado horizontalmente (tamaño real).
       for (let i = 0; i < items.length; i++) {
         let x = margin;
         let y = margin;
         if (layout === "vertical") {
-          x = (width - cardW) / 2;
-          y = margin + i * (cardH + gap);
+          // Arriba/abajo: primera arriba a la izquierda, segunda al centro izquierda.
+          x = margin;
+          y = i === 0 ? margin : (height - cardH) / 2;
         } else {
           const totalW = items.length * cardW + (items.length - 1) * gap;
           x = (width - totalW) / 2 + i * (cardW + gap);
@@ -247,15 +261,16 @@ export function CredentialTool({ lang }: Props) {
       ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, canvas.width, canvas.height);
       const margin = mmToPx(10, dpi);
       const gap = mmToPx(6, dpi);
-      const cardW = mmToPx(85.6, dpi);
-      const cardH = mmToPx(53.98, dpi);
+      const cardW = mmToPx(INE_CARD_WIDTH_MM, dpi);
+      const cardH = mmToPx(INE_CARD_HEIGHT_MM, dpi);
       const items = [{ img: frontImg, rect: frontRect }, { img: backImg, rect: backRect }];
       for (let i = 0; i < items.length; i++) {
         let x = margin;
         let y = margin;
         if (layout === "vertical") {
-          x = (canvas.width - cardW) / 2;
-          y = margin + i * (cardH + gap);
+          // Arriba/abajo: primera arriba a la izquierda, segunda al centro izquierda.
+          x = margin;
+          y = i === 0 ? margin : (canvas.height - cardH) / 2;
         } else {
           const totalW = items.length * cardW + (items.length - 1) * gap;
           x = (canvas.width - totalW) / 2 + i * (cardW + gap);
@@ -268,17 +283,17 @@ export function CredentialTool({ lang }: Props) {
   }
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
-      <div className="space-y-5">
+    <div className="grid min-w-0 gap-6 lg:grid-cols-[1fr_320px]">
+      <div className="min-w-0 space-y-5">
         <h2 className="text-2xl font-semibold text-slate-900">{t.title}</h2>
         <p className="text-sm text-slate-600">{t.hint}</p>
 
-        <div className="grid gap-4 md:grid-cols-2">
-          <div className="space-y-3">
+        <div className="grid min-w-0 gap-4 md:grid-cols-2">
+          <div className="min-w-0 space-y-3">
             <ImageUploader images={front} onChange={setFront} label={t.front} />
             {frontImg ? (
-              <div className="space-y-2">
-                <div className="rounded-xl border border-slate-200 bg-slate-100 p-3"><CropBox image={frontImg} rect={frontRect} setRect={setFrontRect} /></div>
+              <div className="min-w-0 space-y-2">
+                <div className="min-w-0 overflow-auto rounded-xl border border-slate-200 bg-slate-100 p-3"><CropBox image={frontImg} rect={frontRect} setRect={setFrontRect} /></div>
                 <div className="flex flex-wrap gap-2">
                   <button type="button" onClick={() => void autoDetect("front")} disabled={detectingSide === "front"} className="rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-xs text-violet-800 disabled:opacity-50">
                     {detectingSide === "front" ? t.detecting : t.autoDetect}
@@ -290,11 +305,11 @@ export function CredentialTool({ lang }: Props) {
               </div>
             ) : null}
           </div>
-          <div className="space-y-3">
+          <div className="min-w-0 space-y-3">
             <ImageUploader images={back} onChange={setBack} label={t.back} />
             {backImg ? (
-              <div className="space-y-2">
-                <div className="rounded-xl border border-slate-200 bg-slate-100 p-3"><CropBox image={backImg} rect={backRect} setRect={setBackRect} /></div>
+              <div className="min-w-0 space-y-2">
+                <div className="min-w-0 overflow-auto rounded-xl border border-slate-200 bg-slate-100 p-3"><CropBox image={backImg} rect={backRect} setRect={setBackRect} /></div>
                 <div className="flex flex-wrap gap-2">
                   <button type="button" onClick={() => void autoDetect("back")} disabled={detectingSide === "back"} className="rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-xs text-violet-800 disabled:opacity-50">
                     {detectingSide === "back" ? t.detecting : t.autoDetect}
@@ -309,7 +324,7 @@ export function CredentialTool({ lang }: Props) {
         </div>
 
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-5">
+        <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
           <p className="text-sm font-medium text-slate-800">{t.layout}</p>
           <div className="mt-3 flex flex-wrap gap-2">
             {([["vertical", t.vertical], ["horizontal", t.horizontal]] as const).map(([v, label]) => (
@@ -319,16 +334,25 @@ export function CredentialTool({ lang }: Props) {
           <p className="mt-4 text-xs text-slate-500">{t.privacy}</p>
         </div>
 
-        <div className="overflow-auto rounded-xl border border-slate-200 bg-slate-100 p-4">
-          {frontImg || backImg ? (
-            <div className="mx-auto w-fit bg-white shadow-md"><canvas ref={previewRef} className="block max-w-full" /></div>
-          ) : (
-            <div className="flex min-h-64 items-center justify-center text-center text-sm text-slate-500">{t.empty}</div>
-          )}
-        </div>
+        <SheetStage
+          lang={lang}
+          widthMm={widthMm}
+          heightMm={heightMm}
+          empty={frontImg || backImg ? undefined : t.empty}
+          onRotate={() => setOrientation((o) => (o === "portrait" ? "landscape" : "portrait"))}
+        >
+          <canvas ref={previewRef} className="block" />
+        </SheetStage>
       </div>
 
-      <ExportPanel paperSize={paperSize} onPaperSizeChange={setPaperSize} orientation={orientation} onOrientationChange={setOrientation} format={format} onFormatChange={setFormat} dpi={dpi} onDpiChange={setDpi} filename={filename} onFilenameChange={setFilename} onExport={handleExport} isExporting={isExporting} />
+      <div className="min-w-0 space-y-4">
+        <ExportPanel paperSize={paperSize} onPaperSizeChange={setPaperSize} orientation={orientation} onOrientationChange={setOrientation} format={format} onFormatChange={setFormat} dpi={dpi} onDpiChange={setDpi} filename={filename} onFilenameChange={setFilename} onExport={handleExport} isExporting={isExporting} />
+        <ClipboardPanel
+          lang={lang}
+          onUse={useClipboardImage}
+          useLabel={t.clipboardUse}
+        />
+      </div>
     </div>
   );
 }

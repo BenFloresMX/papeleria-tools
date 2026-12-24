@@ -1,10 +1,12 @@
 ﻿import { useCallback, useEffect, useRef, useState } from "react";
-import type { PointerEvent as ReactPointerEvent } from "react";
 
+import { ClipboardPanel } from "../../components/ClipboardPanel";
 import { ExportPanel, type ExportFormat } from "../../components/ExportPanel";
 import { ImageUploader } from "../../components/ImageUploader";
+import { SheetStage } from "../../components/SheetStage";
 import { useClipboard } from "../../context/clipboard";
 import { useWorkspace } from "../../context/workspace";
+import { dataUrlToLoadedImage, type ClipboardItem } from "../../lib/clipboard";
 
 import { exportCanvas } from "../../lib/export";
 
@@ -13,8 +15,6 @@ import { mmToPx } from "../../lib/units";
 
 type Props = { lang: "es" | "en" };
 function clamp(n: number, min: number, max: number) { return Math.max(min, Math.min(max, n)); }
-type AlignH = "left" | "center" | "right";
-type AlignV = "top" | "middle" | "bottom";
 type SizeMode = "metric" | "free";
 type Unit = "cm" | "in";
 const unitToMm = (value: number, unit: Unit) => (unit === "cm" ? value * 10 : value * 25.4);
@@ -35,15 +35,10 @@ export function ResizeTool({ lang }: Props) {
   const [metricHDraft, setMetricHDraft] = useState("10");
   const [metricUnit, setMetricUnit] = useState<Unit>("cm");
   const [lockAspect, setLockAspect] = useState(true);
-  const [offsetX, setOffsetX] = useState(0); // offset from aligned base (preview px)
-  const [offsetY, setOffsetY] = useState(0);
-  const [alignH, setAlignH] = useState<AlignH>("center");
-  const [alignV, setAlignV] = useState<AlignV>("middle");
-  const [marginMm, setMarginMm] = useState(5);
+  const [marginMm, setMarginMm] = useState(0);
   const [isExporting, setIsExporting] = useState(false);
   const { add: addToClipboard } = useClipboard();
   const previewRef = useRef<HTMLCanvasElement | null>(null);
-  const dragRef = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
   const image = images[0] ?? null;
 
   const t = {
@@ -51,18 +46,16 @@ export function ResizeTool({ lang }: Props) {
       title: "Ajustar tamaño en hoja", upload: "Sube una imagen", mode: "Modo de ajuste", metric: "Ajuste métrico", free: "Ajuste libre",
       width: "Ancho", height: "Alto", unit: "Unidad", cm: "Centímetros (cm)", inch: "Pulgadas (in)", keep: "Mantener proporción",
       size: "Tamaño de la imagen", percent: "Porcentaje", fit: "Ajustar a hoja", fill: "Llenar área",
-      hint: "Arrastra la imagen sobre la hoja para moverla. La imagen se mantiene dentro de los márgenes.",
-      empty: "Sube una imagen para ver la vista previa.", margin: "Márgenes de hoja", align: "Alineación",
-      center: "Centrar", marginAlign: "Al margen", alignHelp: "Centrar: coloca la imagen al centro. Al margen: alinea la imagen al margen del área de impresión.",
+      hint: "Ajusta el tamaño de la imagen. La hoja y las reglas son una referencia: la imagen queda fija en la esquina superior izquierda.",
+      empty: "Sube una imagen para ver la vista previa.", margin: "Margen de referencia",
       clipboardUse: "Usar como imagen", toClipboard: "Enviar resultado al portapapeles",
     },
     en: {
       title: "Resize on sheet", upload: "Upload an image", mode: "Sizing mode", metric: "Metric sizing", free: "Free sizing",
       width: "Width", height: "Height", unit: "Unit", cm: "Centimeters (cm)", inch: "Inches (in)", keep: "Keep aspect ratio",
       size: "Image size", percent: "Percentage", fit: "Fit to sheet", fill: "Fill area",
-      hint: "Drag the image on the sheet to move it. The image stays inside the margins.",
-      empty: "Upload an image to see the preview.", margin: "Sheet margins", align: "Alignment",
-      center: "Center", marginAlign: "To margin", alignHelp: "Center: places the image in the center. To margin: aligns the image to the printable margin edge.",
+      hint: "Adjust the image size. The sheet and rulers are a reference: the image stays fixed at the top-left corner.",
+      empty: "Upload an image to see the preview.", margin: "Reference margin",
       clipboardUse: "Use as image", toClipboard: "Send result to clipboard",
     },
   }[lang];
@@ -76,7 +69,7 @@ export function ResizeTool({ lang }: Props) {
 
   useEffect(() => {
     if (!image) return;
-    setOffsetX(0); setOffsetY(0); setAlignH("center"); setAlignV("middle"); setScalePct(100);
+    setScalePct(100);
     const marginPx = mmToPx(marginMm, 96);
     const areaW = Math.max(1, mmToPx(sheetWmm, 96) - marginPx * 2);
     const areaH = Math.max(1, mmToPx(sheetHmm, 96) - marginPx * 2);
@@ -108,28 +101,6 @@ export function ResizeTool({ lang }: Props) {
     return { drawW, drawH, areaW, areaH, marginPx };
   }, [image, sheetWmm, sheetHmm, marginMm, scalePct, sizeMode, metricW, metricH, metricUnit]);
 
-  const getBasePos = useCallback((layout: { marginPx: number; areaW: number; areaH: number; drawW: number; drawH: number }) => {
-    const { marginPx, areaW, areaH, drawW, drawH } = layout;
-    let x = marginPx + (areaW - drawW) / 2;
-    let y = marginPx + (areaH - drawH) / 2;
-    if (alignH === "left") x = marginPx;
-    if (alignH === "right") x = marginPx + areaW - drawW;
-    if (alignV === "top") y = marginPx;
-    if (alignV === "bottom") y = marginPx + areaH - drawH;
-    return { x, y };
-  }, [alignH, alignV]);
-
-  const clampToArea = useCallback((x: number, y: number, layout: { marginPx: number; areaW: number; areaH: number; drawW: number; drawH: number }) => {
-    const { marginPx, areaW, areaH, drawW, drawH } = layout;
-    let nx = x;
-    let ny = y;
-    if (drawW <= areaW) nx = clamp(nx, marginPx, marginPx + areaW - drawW);
-    else nx = clamp(nx, marginPx + areaW - drawW, marginPx);
-    if (drawH <= areaH) ny = clamp(ny, marginPx, marginPx + areaH - drawH);
-    else ny = clamp(ny, marginPx + areaH - drawH, marginPx);
-    return { x: nx, y: ny };
-  }, []);
-
   const render = useCallback(async (ctx: CanvasRenderingContext2D, width: number, height: number, forExport = false) => {
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, width, height);
@@ -138,17 +109,15 @@ export function ResizeTool({ lang }: Props) {
       const el = new Image(); el.onload = () => resolve(el); el.onerror = reject; el.src = image.url;
     });
     const layout = getDrawSize(width);
-    const base = getBasePos(layout);
-    const previewW = Math.round(mmToPx(sheetWmm, 96));
-    const ratio = forExport ? width / previewW : 1;
-    const pos = clampToArea(base.x + offsetX * ratio, base.y + offsetY * ratio, layout);
+    const x = layout.marginPx;
+    const y = layout.marginPx;
 
-    if (!forExport) {
-      ctx.save(); ctx.strokeStyle = "#d8ccff"; ctx.setLineDash([6, 4]); ctx.lineWidth = 1;
+    if (!forExport && layout.marginPx >= 1) {
+      ctx.save(); ctx.strokeStyle = "#a78bfa"; ctx.setLineDash([6, 4]); ctx.lineWidth = 1.5;
       ctx.strokeRect(layout.marginPx, layout.marginPx, layout.areaW, layout.areaH); ctx.restore();
     }
-    ctx.drawImage(img, pos.x, pos.y, layout.drawW, layout.drawH);
-  }, [image, getDrawSize, getBasePos, clampToArea, offsetX, offsetY, sheetWmm]);
+    ctx.drawImage(img, x, y, layout.drawW, layout.drawH);
+  }, [image, getDrawSize]);
 
   useEffect(() => {
     const canvas = previewRef.current; if (!canvas) return;
@@ -158,25 +127,6 @@ export function ResizeTool({ lang }: Props) {
     const ctx = canvas.getContext("2d"); if (!ctx) return;
     void render(ctx, width, height, false);
   }, [sheetWmm, sheetHmm, render]);
-
-  function onPointerDown(e: ReactPointerEvent<HTMLCanvasElement>) {
-    if (!image) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    dragRef.current = { x: e.clientX, y: e.clientY, ox: offsetX, oy: offsetY };
-  }
-  function onPointerMove(e: ReactPointerEvent<HTMLCanvasElement>) {
-    const d = dragRef.current; if (!d) return;
-    const sheetWpx = Math.round(mmToPx(sheetWmm, 96));
-    const layout = getDrawSize(sheetWpx);
-    const base = getBasePos(layout);
-    const rawX = base.x + (d.ox + (e.clientX - d.x));
-    const rawY = base.y + (d.oy + (e.clientY - d.y));
-    const clamped = clampToArea(rawX, rawY, layout);
-    setOffsetX(clamped.x - base.x);
-    setOffsetY(clamped.y - base.y);
-  }
-  function onPointerUp() { dragRef.current = null; }
-
 
   function syncFreeFromCurrent() {
     if (!image) return;
@@ -230,7 +180,7 @@ export function ResizeTool({ lang }: Props) {
     setMetricUnit(next);
   }
 
-  function fitToSheet() { setScalePct(100); setSizeMode("free"); setOffsetX(0); setOffsetY(0); setAlignH("center"); setAlignV("middle"); }
+  function fitToSheet() { setScalePct(100); setSizeMode("free"); }
   function fillArea() {
     if (!image) return;
     const sheetWpx = Math.round(mmToPx(sheetWmm, 96));
@@ -241,10 +191,7 @@ export function ResizeTool({ lang }: Props) {
     const fillScale = Math.max(layout.areaW / image.width, layout.areaH / image.height);
     setSizeMode("free");
     setScalePct(Math.round((fillScale / baseScale) * 100));
-    setOffsetX(0); setOffsetY(0); setAlignH("center"); setAlignV("middle");
   }
-
-  function align(h: AlignH, v: AlignV) { setAlignH(h); setAlignV(v); setOffsetX(0); setOffsetY(0); }
 
   async function sendResultToClipboard() {
     if (!image) return;
@@ -274,6 +221,11 @@ export function ResizeTool({ lang }: Props) {
     });
   }
 
+  async function useClipboardImage(item: ClipboardItem) {
+    const loaded = await dataUrlToLoadedImage(item);
+    setImages((prev) => [...prev, loaded]);
+  }
+
   async function handleExport() {
     if (!image) return;
     setIsExporting(true);
@@ -288,12 +240,12 @@ export function ResizeTool({ lang }: Props) {
   }
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
-      <div className="space-y-5">
+    <div className="grid min-w-0 gap-6 lg:grid-cols-[1fr_320px]">
+      <div className="min-w-0 space-y-5">
         <h2 className="text-2xl font-semibold text-slate-900">{t.title}</h2>
         <ImageUploader images={images} onChange={setImages} multiple label={t.upload} />
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-5">
+        <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
           <p className="text-sm text-slate-600">{t.hint}</p>
 
           <div className="mt-4">
@@ -360,15 +312,6 @@ export function ResizeTool({ lang }: Props) {
             <input type="range" min={0} max={25} step={1} value={marginMm} onChange={(e) => setMarginMm(Number(e.target.value))} className="mt-2 w-full accent-violet-600" />
           </label>
 
-          <div className="mt-4">
-            <p className="text-sm font-medium text-slate-800">{t.align}</p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              <button type="button" onClick={() => align("center", "middle")} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">{t.center}</button>
-              <button type="button" onClick={() => align("left", "top")} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">{t.marginAlign}</button>
-            </div>
-            <p className="mt-2 text-xs text-slate-500">{t.alignHelp}</p>
-          </div>
-
           <div className="mt-4 flex flex-wrap gap-2">
             <button type="button" onClick={fitToSheet} className="rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-sm text-violet-800">{t.fit}</button>
             <button type="button" onClick={fillArea} className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700">{t.fill}</button>
@@ -380,18 +323,26 @@ export function ResizeTool({ lang }: Props) {
         </div>
 
 
-        <div className="overflow-auto rounded-xl border border-slate-200 bg-slate-100 p-4">
-          {image ? (
-            <div className="mx-auto w-fit bg-white shadow-md">
-              <canvas ref={previewRef} className="block max-w-full cursor-grab touch-none active:cursor-grabbing" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerLeave={onPointerUp} />
-            </div>
-          ) : (
-            <div className="flex min-h-64 items-center justify-center text-center text-sm text-slate-500">{t.empty}</div>
-          )}
-        </div>
+        <SheetStage
+          lang={lang}
+          widthMm={sheetWmm}
+          heightMm={sheetHmm}
+          showRulers
+          empty={image ? undefined : t.empty}
+          onRotate={() => setOrientation((o) => (o === "portrait" ? "landscape" : "portrait"))}
+        >
+          <canvas ref={previewRef} className="block" />
+        </SheetStage>
       </div>
 
-      <ExportPanel paperSize={paperSize} onPaperSizeChange={setPaperSize} orientation={orientation} onOrientationChange={setOrientation} format={format} onFormatChange={setFormat} dpi={dpi} onDpiChange={setDpi} filename={filename} onFilenameChange={setFilename} onExport={handleExport} isExporting={isExporting} />
+      <div className="min-w-0 space-y-4">
+        <ExportPanel paperSize={paperSize} onPaperSizeChange={setPaperSize} orientation={orientation} onOrientationChange={setOrientation} format={format} onFormatChange={setFormat} dpi={dpi} onDpiChange={setDpi} filename={filename} onFilenameChange={setFilename} onExport={handleExport} isExporting={isExporting} />
+        <ClipboardPanel
+          lang={lang}
+          onUse={useClipboardImage}
+          useLabel={t.clipboardUse}
+        />
+      </div>
     </div>
   );
 }

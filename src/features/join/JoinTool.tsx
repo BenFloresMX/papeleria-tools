@@ -1,9 +1,12 @@
 ﻿import { useCallback, useEffect, useRef, useState } from "react";
 
+import { ClipboardPanel } from "../../components/ClipboardPanel";
 import { ExportPanel, type ExportFormat } from "../../components/ExportPanel";
+import { SheetStage } from "../../components/SheetStage";
 import { ImageUploader } from "../../components/ImageUploader";
 import { useClipboard } from "../../context/clipboard";
 import { useWorkspace } from "../../context/workspace";
+import { dataUrlToLoadedImage, type ClipboardItem } from "../../lib/clipboard";
 
 import { exportCanvas } from "../../lib/export";
 
@@ -176,6 +179,11 @@ export function JoinTool({ lang }: Props) {
     });
   }
 
+  async function useClipboardImage(item: ClipboardItem) {
+    const loaded = await dataUrlToLoadedImage(item);
+    setImages((prev) => [...prev, loaded]);
+  }
+
   const layoutOptions: Array<{ value: Layout; label: string }> = [
     { value: "auto", label: t.auto },
     { value: "2col", label: t.col2 },
@@ -185,8 +193,8 @@ export function JoinTool({ lang }: Props) {
   ];
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
-      <div className="space-y-5">
+    <div className="grid min-w-0 gap-6 lg:grid-cols-[1fr_320px]">
+      <div className="min-w-0 space-y-5">
         <h2 className="text-2xl font-semibold text-slate-900">{t.title}</h2>
         <ImageUploader
           images={images}
@@ -199,7 +207,7 @@ export function JoinTool({ lang }: Props) {
           moveRightLabel={t.moveRight}
         />
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-5">
+        <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
           <p className="text-sm font-medium text-slate-800">{t.layout}</p>
           <div className="mt-3 flex flex-wrap gap-2">
             {layoutOptions.map((option) => (
@@ -266,33 +274,38 @@ export function JoinTool({ lang }: Props) {
         </div>
 
 
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-slate-100 p-4">
-          {images.length === 0 ? (
-            <div className="flex min-h-64 items-center justify-center text-center text-sm text-slate-500">
-              {t.empty}
-            </div>
-          ) : (
-            <div className="mx-auto w-fit bg-white shadow-md">
-              <canvas ref={previewRef} className="block max-w-full" />
-            </div>
-          )}
-        </div>
+        <SheetStage
+          lang={lang}
+          widthMm={widthMm}
+          heightMm={heightMm}
+          empty={images.length === 0 ? t.empty : undefined}
+          onRotate={() => setOrientation((o) => (o === "portrait" ? "landscape" : "portrait"))}
+        >
+          <canvas ref={previewRef} className="block" />
+        </SheetStage>
       </div>
 
-      <ExportPanel
-        paperSize={paperSize}
-        onPaperSizeChange={setPaperSize}
-        orientation={orientation}
-        onOrientationChange={setOrientation}
-        format={format}
-        onFormatChange={setFormat}
-        dpi={dpi}
-        onDpiChange={setDpi}
-        filename={filename}
-        onFilenameChange={setFilename}
-        onExport={handleExport}
-        isExporting={isExporting}
-      />
+      <div className="min-w-0 space-y-4">
+        <ExportPanel
+          paperSize={paperSize}
+          onPaperSizeChange={setPaperSize}
+          orientation={orientation}
+          onOrientationChange={setOrientation}
+          format={format}
+          onFormatChange={setFormat}
+          dpi={dpi}
+          onDpiChange={setDpi}
+          filename={filename}
+          onFilenameChange={setFilename}
+          onExport={handleExport}
+          isExporting={isExporting}
+        />
+        <ClipboardPanel
+          lang={lang}
+          onUse={useClipboardImage}
+          useLabel={t.clipboardUse}
+        />
+      </div>
     </div>
   );
 }

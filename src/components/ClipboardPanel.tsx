@@ -51,7 +51,7 @@ export function ClipboardPanel({ lang, onUse, useLabel, defaultOpen = false }: P
   }
 
   return (
-    <div className="rounded-2xl border border-violet-200 bg-violet-50/60 p-4">
+    <div className="min-w-0 rounded-2xl border border-violet-200 bg-violet-50/60 p-4">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
@@ -69,16 +69,16 @@ export function ClipboardPanel({ lang, onUse, useLabel, defaultOpen = false }: P
             <p className="text-xs leading-5 text-slate-600">{t.empty}</p>
           ) : (
             <>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              <div className="grid min-w-0 grid-cols-1 gap-2 min-[400px]:grid-cols-2 sm:grid-cols-3">
                 {items.map((item) => (
                   <div
                     key={item.id}
-                    className="rounded-lg border border-violet-100 bg-white p-1.5"
+                    className="min-w-0 rounded-lg border border-violet-100 bg-white p-1.5"
                   >
                     <img
                       src={item.dataUrl}
                       alt={item.name}
-                      className="h-16 w-full rounded bg-slate-100 object-contain"
+                      className="h-16 w-full min-w-0 max-w-full rounded bg-slate-100 object-contain"
                     />
                     <p className="mt-1 truncate text-[11px] font-medium text-slate-700">
                       {item.name}

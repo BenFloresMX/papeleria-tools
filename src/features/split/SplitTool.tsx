@@ -1,12 +1,12 @@
 ﻿import { useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 
+import { ClipboardPanel } from "../../components/ClipboardPanel";
 import { ExportPanel, type ExportFormat } from "../../components/ExportPanel";
 import { ImageUploader } from "../../components/ImageUploader";
 import { useClipboard } from "../../context/clipboard";
 import { useWorkspace } from "../../context/workspace";
-import { extractCrop } from "../../lib/clipboard";
-import { detectRegion } from "../../lib/detect";
+import { dataUrlToLoadedImage, extractCrop, type ClipboardItem } from "../../lib/clipboard";
 import { canvasToBlob, downloadBlob } from "../../lib/export";
 
 import { getPaperSize, type PaperSizeId } from "../../lib/sheets";
@@ -14,7 +14,7 @@ import { mmToPoints, mmToPx } from "../../lib/units";
 
 type Props = { lang: "es" | "en" };
 type Rect = { x: number; y: number; w: number; h: number };
-type Crop = { id: string; rect: Rect };
+type Crop = { id: string; imageUrl: string; rect: Rect };
 
 function clamp(n: number, min: number, max: number) {
   return Math.max(min, Math.min(max, n));
@@ -45,12 +45,13 @@ function CropThumb({ imageUrl, rect }: { imageUrl: string; rect: Rect }) {
     img.src = imageUrl;
   }, [imageUrl, rect]);
 
-  return <canvas ref={ref} className="h-28 w-full rounded-md bg-slate-100 object-contain" />;
+  return <canvas ref={ref} className="h-28 w-full min-w-0 max-w-full rounded-md bg-slate-100 object-contain" />;
 }
 
 export function SplitTool({ lang }: Props) {
   const { images, setImages } = useWorkspace();
   const [crops, setCrops] = useState<Crop[]>([]);
+  const [selectedIndex, setSelectedIndex] = useState(0);
   const [rect, setRect] = useState<Rect>({ x: 0.1, y: 0.1, w: 0.8, h: 0.8 }); // normalized
   const [paperSize, setPaperSize] = useState<PaperSizeId>("letter");
   const [orientation, setOrientation] = useState<"portrait" | "landscape">("portrait");
@@ -59,60 +60,63 @@ export function SplitTool({ lang }: Props) {
   const [filename, setFilename] = useState("recorte");
   const [fitToSheet, setFitToSheet] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
-  const [detecting, setDetecting] = useState(false);
   const [sending, setSending] = useState<string | null>(null);
   const { add: addToClipboard } = useClipboard();
   const imgRef = useRef<HTMLImageElement | null>(null);
   const dragRef = useRef<{ mode: "move" | "nw" | "ne" | "sw" | "se"; startX: number; startY: number; startRect: Rect } | null>(null);
 
-  const image = images[0] ?? null;
+  const image = images[selectedIndex] ?? images[0] ?? null;
   const t = {
     es: {
       upload: "Sube una imagen o escaneo",
       title: "Recortar / separar imágenes",
-      hint: "Arrastra el recuadro para seleccionar el área. Luego guarda el recorte. Puedes guardar varios recortes de la misma imagen.",
+      hint: "Elige una imagen, arrastra el recuadro para seleccionar el área y guarda el recorte. Puedes guardar recortes de varias imágenes.",
+      selectImage: "Editar esta imagen",
+      selectedImage: "Editando",
       addCrop: "Guardar recorte",
       clearCrops: "Borrar recortes",
       crops: "Recortes guardados",
       none: "Aún no hay recortes guardados.",
       fit: "Poner cada recorte en una hoja completa",
-      fitHelp: "Activado: cada recorte se coloca centrado en una hoja (Carta/A4/Oficio). Desactivado: se exporta solo el área recortada.",
+      fitHelp: "Activado: cada recorte se coloca a su tamaño original (sin ampliar) en la esquina superior izquierda de una hoja (Carta/A4/Oficio). Desactivado: se exporta solo el área recortada.",
       exportAll: "Exportar recortes",
       noImage: "Sube una imagen para comenzar.",
       noCrops: "Guarda al menos un recorte antes de exportar.",
       remove: "Quitar",
-      autoDetect: "Auto-detectar área",
-      detecting: "Detectando...",
       toClipboard: "Enviar al portapapeles",
       toClipboardAll: "Enviar todos al portapapeles",
       clipboardUse: "Usar como imagen",
-      detectError: "No se pudo detectar el área automáticamente.",
     },
     en: {
       upload: "Upload an image or scan",
       title: "Crop / split images",
-      hint: "Drag the box to select an area. Then save the crop. You can save multiple crops from the same image.",
+      hint: "Choose an image, drag the box to select an area, and save the crop. You can save crops from multiple images.",
+      selectImage: "Edit this image",
+      selectedImage: "Editing",
       addCrop: "Save crop",
       clearCrops: "Clear crops",
       crops: "Saved crops",
       none: "No crops saved yet.",
       fit: "Place each crop on a full sheet",
-      fitHelp: "On: each crop is centered on a sheet (Letter/A4/Legal). Off: exports only the cropped area.",
+      fitHelp: "On: each crop keeps its original size (no upscaling) at the top-left corner of a sheet (Letter/A4/Legal). Off: exports only the cropped area.",
       exportAll: "Export crops",
       noImage: "Upload an image to get started.",
       noCrops: "Save at least one crop before exporting.",
       remove: "Remove",
-      autoDetect: "Auto-detect area",
-      detecting: "Detecting...",
       toClipboard: "Send to clipboard",
       toClipboardAll: "Send all to clipboard",
       clipboardUse: "Use as image",
-      detectError: "Could not auto-detect the area.",
     },
   }[lang];
 
+  // Mantener solo recortes cuyas imágenes sigan disponibles y un índice válido.
   useEffect(() => {
-    setCrops([]);
+    const urls = new Set(images.map((img) => img.url));
+    setCrops((prev) => prev.filter((crop) => urls.has(crop.imageUrl)));
+    setSelectedIndex((prev) => (prev < images.length ? prev : Math.max(0, images.length - 1)));
+  }, [images]);
+
+  useEffect(() => {
     setRect({ x: 0.1, y: 0.1, w: 0.8, h: 0.8 });
   }, [image?.url]);
 
@@ -168,31 +172,17 @@ export function SplitTool({ lang }: Props) {
 
   function addCrop() {
     if (!image) return;
-    setCrops((prev) => [...prev, { id: `${Date.now()}-${prev.length}`, rect }]);
+    setCrops((prev) => [...prev, { id: `${Date.now()}-${prev.length}`, imageUrl: image.url, rect }]);
   }
 
   function removeCrop(id: string) {
     setCrops((prev) => prev.filter((c) => c.id !== id));
   }
 
-  async function autoDetect() {
-    if (!image) return;
-    setDetecting(true);
-    try {
-      const detected = await detectRegion(image.url);
-      setRect(detected);
-    } catch {
-      window.alert(t.detectError);
-    } finally {
-      setDetecting(false);
-    }
-  }
-
   async function sendCropToClipboard(crop: Crop, index: number) {
-    if (!image) return;
     setSending(crop.id);
     try {
-      const { dataUrl, width, height } = await extractCrop(image.url, crop.rect);
+      const { dataUrl, width, height } = await extractCrop(crop.imageUrl, crop.rect);
       addToClipboard({
         name: `${filename || "recorte"}-${index + 1}.png`,
         dataUrl,
@@ -211,14 +201,18 @@ export function SplitTool({ lang }: Props) {
     }
   }
 
+  async function useClipboardImage(item: ClipboardItem) {
+    const loaded = await dataUrlToLoadedImage(item);
+    setImages((prev) => [...prev, loaded]);
+  }
+
 
   async function renderCropToCanvas(crop: Crop, targetDpi: number) {
-    if (!image) throw new Error("No image");
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
       el.onload = () => resolve(el);
       el.onerror = reject;
-      el.src = image.url;
+      el.src = crop.imageUrl;
     });
     const sx = Math.round(crop.rect.x * img.naturalWidth);
     const sy = Math.round(crop.rect.y * img.naturalHeight);
@@ -233,11 +227,19 @@ export function SplitTool({ lang }: Props) {
       if (!ctx) throw new Error("No canvas");
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(0, 0, canvas.width, canvas.height);
-      const scale = Math.min(canvas.width / sw, canvas.height / sh);
-      const dw = sw * scale;
-      const dh = sh * scale;
-      ctx.drawImage(img, sx, sy, sw, sh, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
-      return { canvas, outWidthMm: widthMm, outHeightMm: heightMm };
+      // Tamaño original del recorte (1:1), fijo arriba a la izquierda.
+      // Solo se reduce proportionally si el recorte excede la hoja, conservando la relación de aspecto.
+      const scale = Math.min(1, canvas.width / sw, canvas.height / sh);
+      const dw = Math.max(1, Math.round(sw * scale));
+      const dh = Math.max(1, Math.round(sh * scale));
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, dw, dh);
+      return {
+        canvas,
+        outWidthMm: widthMm,
+        outHeightMm: heightMm,
+        drawWidthMm: (dw / targetDpi) * 25.4,
+        drawHeightMm: (dh / targetDpi) * 25.4,
+      };
     }
 
     const canvas = document.createElement("canvas");
@@ -248,11 +250,11 @@ export function SplitTool({ lang }: Props) {
     ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
     const outWidthMm = (sw / targetDpi) * 25.4;
     const outHeightMm = (sh / targetDpi) * 25.4;
-    return { canvas, outWidthMm, outHeightMm };
+    return { canvas, outWidthMm, outHeightMm, drawWidthMm: outWidthMm, drawHeightMm: outHeightMm };
   }
 
   async function handleExport() {
-    if (!image) {
+    if (images.length === 0) {
       window.alert(t.noImage);
       return;
     }
@@ -266,10 +268,16 @@ export function SplitTool({ lang }: Props) {
         const { PDFDocument } = await import("pdf-lib");
         const pdf = await PDFDocument.create();
         for (const crop of crops) {
-          const { canvas, outWidthMm, outHeightMm } = await renderCropToCanvas(crop, dpi);
+          const { canvas, outWidthMm, outHeightMm, drawWidthMm, drawHeightMm } = await renderCropToCanvas(crop, dpi);
           const page = pdf.addPage([mmToPoints(outWidthMm), mmToPoints(outHeightMm)]);
           const png = await pdf.embedPng(canvas.toDataURL("image/png"));
-          page.drawImage(png, { x: 0, y: 0, width: mmToPoints(outWidthMm), height: mmToPoints(outHeightMm) });
+          // pdf-lib usa origen abajo-izquierda: ubicar el recorte arriba-izquierda.
+          page.drawImage(png, {
+            x: 0,
+            y: mmToPoints(outHeightMm) - mmToPoints(drawHeightMm),
+            width: mmToPoints(drawWidthMm),
+            height: mmToPoints(drawHeightMm),
+          });
         }
         const bytes = await pdf.save();
         downloadBlob(new Blob([bytes as BlobPart], { type: "application/pdf" }), `${filename || "recortes"}.pdf`);
@@ -288,26 +296,39 @@ export function SplitTool({ lang }: Props) {
   const cropPreviews = useMemo(() => crops, [crops]);
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
-      <div className="space-y-5">
+    <div className="grid min-w-0 gap-6 lg:grid-cols-[1fr_320px]">
+      <div className="min-w-0 space-y-5">
         <h2 className="text-2xl font-semibold text-slate-900">{t.title}</h2>
-        <ImageUploader images={images} onChange={setImages} multiple label={t.upload} />
+        <ImageUploader
+          images={images}
+          onChange={setImages}
+          multiple
+          label={t.upload}
+          hideMoveButtons
+          selectedIndex={image ? selectedIndex : null}
+          onSelect={setSelectedIndex}
+          selectLabel={t.selectImage}
+          selectedLabel={t.selectedImage}
+        />
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-5">
+        <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
           <p className="text-sm text-slate-600">{t.hint}</p>
 
-          <div className="mt-4 flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => void autoDetect()}
-              disabled={!image || detecting}
-              className="rounded-lg border border-violet-200 bg-violet-50 px-4 py-2 text-sm text-violet-800 disabled:opacity-50"
-            >
-              {detecting ? t.detecting : t.autoDetect}
-            </button>
-          </div>
-
-          <div className="mt-4 overflow-auto rounded-xl border border-slate-200 bg-slate-100 p-3">
+          <div className="mt-4 overflow-auto rounded-2xl border-2 border-violet-500/40 bg-[#12101c] p-3">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <span className="min-w-0 truncate text-xs font-medium text-violet-200/80">
+                {lang === "es" ? "Área de recorte" : "Crop area"}
+                {image ? ` · ${image.name}` : ""}
+              </span>
+              <button
+                type="button"
+                onClick={() => setOrientation((o) => (o === "portrait" ? "landscape" : "portrait"))}
+                className="rounded-lg border border-violet-500/50 bg-violet-600/20 px-2.5 py-1 text-xs font-medium text-violet-100 hover:bg-violet-600/40 active:scale-[0.97] active:bg-violet-600/60"
+                title={lang === "es" ? "Rotar hoja de salida" : "Rotate output sheet"}
+              >
+                ↻ {lang === "es" ? "Rotar hoja" : "Rotate sheet"}
+              </button>
+            </div>
             {image ? (
               <div className="relative mx-auto w-fit max-w-full touch-none">
                 <img ref={imgRef} src={image.url} alt={image.name} className="block max-h-[60vh] max-w-full select-none" draggable={false} />
@@ -337,7 +358,7 @@ export function SplitTool({ lang }: Props) {
                 </div>
               </div>
             ) : (
-              <div className="flex min-h-56 items-center justify-center text-sm text-slate-500">{t.noImage}</div>
+              <div className="flex min-h-56 items-center justify-center rounded-xl bg-[#171426] text-sm text-slate-400">{t.noImage}</div>
             )}
           </div>
 
@@ -354,16 +375,16 @@ export function SplitTool({ lang }: Props) {
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-5">
+        <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
           <p className="text-sm font-medium text-slate-800">{t.crops} ({crops.length})</p>
           {crops.length === 0 ? (
             <p className="mt-2 text-sm text-slate-500">{t.none}</p>
           ) : (
-            <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <div className="mt-3 grid min-w-0 grid-cols-1 gap-3 min-[400px]:grid-cols-2 sm:grid-cols-3">
               {cropPreviews.map((crop, index) => (
-                <div key={crop.id} className="rounded-xl border border-slate-200 bg-slate-50 p-2">
+                <div key={crop.id} className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-2">
                   <p className="mb-2 text-xs font-medium text-slate-700">#{index + 1}</p>
-                  {image ? <CropThumb imageUrl={image.url} rect={crop.rect} /> : null}
+                  <CropThumb imageUrl={crop.imageUrl} rect={crop.rect} />
                   <p className="mt-2 text-[11px] text-slate-500">
                     {Math.round(crop.rect.w * 100)}% × {Math.round(crop.rect.h * 100)}%
                   </p>
@@ -393,20 +414,27 @@ export function SplitTool({ lang }: Props) {
 
       </div>
 
-      <ExportPanel
-        paperSize={paperSize}
-        onPaperSizeChange={setPaperSize}
-        orientation={orientation}
-        onOrientationChange={setOrientation}
-        format={format}
-        onFormatChange={setFormat}
-        dpi={dpi}
-        onDpiChange={setDpi}
-        filename={filename}
-        onFilenameChange={setFilename}
-        onExport={handleExport}
-        isExporting={isExporting}
-      />
+      <div className="space-y-4">
+        <ExportPanel
+          paperSize={paperSize}
+          onPaperSizeChange={setPaperSize}
+          orientation={orientation}
+          onOrientationChange={setOrientation}
+          format={format}
+          onFormatChange={setFormat}
+          dpi={dpi}
+          onDpiChange={setDpi}
+          filename={filename}
+          onFilenameChange={setFilename}
+          onExport={handleExport}
+          isExporting={isExporting}
+        />
+        <ClipboardPanel
+          lang={lang}
+          onUse={useClipboardImage}
+          useLabel={t.clipboardUse}
+        />
+      </div>
     </div>
   );
 }

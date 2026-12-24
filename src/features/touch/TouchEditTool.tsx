@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
+import { ClipboardPanel } from "../../components/ClipboardPanel";
 import { ExportPanel, type ExportFormat } from "../../components/ExportPanel";
+import { SheetStage } from "../../components/SheetStage";
 import { ImageUploader } from "../../components/ImageUploader";
 import { useClipboard } from "../../context/clipboard";
 import { useWorkspace } from "../../context/workspace";
+import { dataUrlToLoadedImage, type ClipboardItem } from "../../lib/clipboard";
 import { exportCanvas } from "../../lib/export";
 import { getPaperSize, type PaperSizeId } from "../../lib/sheets";
 import { mmToPx } from "../../lib/units";
@@ -50,7 +53,7 @@ export function TouchEditTool({ lang }: Props) {
   const previewRef = useRef<HTMLCanvasElement | null>(null);
   const dragRef = useRef<
     | { mode: "move"; id: string; startX: number; startY: number; start: SheetItem }
-    | { mode: "resize"; id: string; startX: number; startY: number; start: SheetItem }
+    | { mode: "resize"; id: string; corner: "nw" | "ne" | "sw" | "se"; startX: number; startY: number; start: SheetItem }
     | null
   >(null);
 
@@ -173,6 +176,9 @@ export function TouchEditTool({ lang }: Props) {
 
   const render = useCallback(
     async (ctx: CanvasRenderingContext2D, width: number, height: number, forExport: boolean) => {
+      // Mantener los tiradores de un tamaño cómodo en pantalla aunque la hoja se escale en móvil.
+      const rect = previewRef.current?.getBoundingClientRect();
+      const uiScale = !forExport && rect && rect.width > 0 ? width / rect.width : 1;
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(0, 0, width, height);
       for (const item of items) {
@@ -185,14 +191,22 @@ export function TouchEditTool({ lang }: Props) {
         if (!forExport && item.id === selectedId) {
           ctx.save();
           ctx.strokeStyle = "#7c3aed";
-          ctx.lineWidth = 2;
+          ctx.lineWidth = 2 * uiScale;
           ctx.strokeRect(x, y, w, h);
           ctx.fillStyle = "#ffffff";
           ctx.strokeStyle = "#7c3aed";
-          ctx.beginPath();
-          ctx.arc(x + w, y + h, 8, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
+          const corners = [
+            [x, y],
+            [x + w, y],
+            [x, y + h],
+            [x + w, y + h],
+          ];
+          for (const [cx, cy] of corners) {
+            ctx.beginPath();
+            ctx.arc(cx, cy, 8 * uiScale, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          }
           ctx.restore();
         }
       }
@@ -229,17 +243,24 @@ export function TouchEditTool({ lang }: Props) {
 
   function onPointerDown(e: ReactPointerEvent<HTMLCanvasElement>) {
     const p = pointToNorm(e);
-    // resize handle check
+    // resize handle check (4 corners)
     if (selectedId) {
       const sel = items.find((it) => it.id === selectedId);
       if (sel) {
-        const hx = sel.x + sel.w;
-        const hy = sel.y + sel.h;
-        const dist = Math.hypot(p.x - hx, p.y - hy);
-        if (dist < 0.03) {
-          e.currentTarget.setPointerCapture(e.pointerId);
-          dragRef.current = { mode: "resize", id: sel.id, startX: p.x, startY: p.y, start: { ...sel } };
-          return;
+        const corners: Array<{ corner: "nw" | "ne" | "sw" | "se"; x: number; y: number }> = [
+          { corner: "nw", x: sel.x, y: sel.y },
+          { corner: "ne", x: sel.x + sel.w, y: sel.y },
+          { corner: "sw", x: sel.x, y: sel.y + sel.h },
+          { corner: "se", x: sel.x + sel.w, y: sel.y + sel.h },
+        ];
+        const r = e.currentTarget.getBoundingClientRect();
+        for (const c of corners) {
+          const distPx = Math.hypot((p.x - c.x) * r.width, (p.y - c.y) * r.height);
+          if (distPx < 18) {
+            e.currentTarget.setPointerCapture(e.pointerId);
+            dragRef.current = { mode: "resize", id: sel.id, corner: c.corner, startX: p.x, startY: p.y, start: { ...sel } };
+            return;
+          }
         }
       }
     }
@@ -265,16 +286,22 @@ export function TouchEditTool({ lang }: Props) {
         if (drag.mode === "move") {
           return { ...it, x: clamp(drag.start.x + dx, -0.2, 1 - 0.05), y: clamp(drag.start.y + dy, -0.2, 1 - 0.05) };
         }
-        // resize keeping aspect ratio
+        // resize keeping aspect ratio from any corner
         const sheetRatio = widthMm / heightMm;
         const imgRatio = it.natW / it.natH;
-        let nw = clamp(drag.start.w + dx, 0.05, 1.2);
+        const corner = drag.corner;
+        const dw = corner === "se" || corner === "ne" ? dx : -dx;
+        let nw = clamp(drag.start.w + dw, 0.05, 1.2);
         let nh = (nw * sheetRatio) / imgRatio;
         if (nh < 0.05) {
           nh = 0.05;
           nw = (nh * imgRatio) / sheetRatio;
         }
-        return { ...it, w: nw, h: nh };
+        let nx = drag.start.x;
+        let ny = drag.start.y;
+        if (corner === "sw" || corner === "nw") nx = drag.start.x + drag.start.w - nw;
+        if (corner === "ne" || corner === "nw") ny = drag.start.y + drag.start.h - nh;
+        return { ...it, x: nx, y: ny, w: nw, h: nh };
       }),
     );
   }
@@ -328,23 +355,28 @@ export function TouchEditTool({ lang }: Props) {
     });
   }
 
+  async function useClipboardImage(item: ClipboardItem) {
+    const loaded = await dataUrlToLoadedImage(item);
+    setImages((prev) => [...prev, loaded]);
+  }
+
   return (
-    <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
-      <div className="space-y-5">
+    <div className="grid min-w-0 gap-6 lg:grid-cols-[1fr_320px]">
+      <div className="min-w-0 space-y-5">
         <h2 className="text-2xl font-semibold text-slate-900">{t.title}</h2>
         <p className="text-sm text-slate-600">{t.hint}</p>
 
         <ImageUploader images={images} onChange={setImages} multiple label={t.upload} />
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4">
+        <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
           <p className="text-sm font-medium text-slate-800">{t.tray} ({images.length})</p>
           {images.length === 0 ? (
             <p className="mt-2 text-sm text-slate-500">{lang === "es" ? "Sube imágenes para usarlas en la hoja." : "Upload images to use them on the sheet."}</p>
           ) : (
-            <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="mt-3 grid min-w-0 grid-cols-1 gap-3 min-[400px]:grid-cols-2 sm:grid-cols-4">
               {images.map((img, i) => (
-                <div key={`${img.name}-${i}`} className="rounded-lg border border-slate-200 bg-slate-50 p-2">
-                  <img src={img.url} alt={img.name} className="h-20 w-full rounded object-contain bg-white" />
+                <div key={`${img.name}-${i}`} className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-2">
+                  <img src={img.url} alt={img.name} className="h-20 w-full min-w-0 max-w-full rounded bg-white object-contain" />
                   <button
                     type="button"
                     onClick={() => addImageToSheet(img.url, img.name, img.width, img.height)}
@@ -368,22 +400,25 @@ export function TouchEditTool({ lang }: Props) {
 
         <p className="text-xs text-slate-500">{t.tip} {t.selected}: {selectedId ? "✓" : t.none}.</p>
 
-        <div className="overflow-auto rounded-xl border border-slate-200 bg-slate-100 p-4">
-          <div className="mx-auto w-fit bg-white shadow-md">
-            <canvas
-              ref={previewRef}
-              className="block max-w-full touch-none cursor-crosshair"
-              onPointerDown={onPointerDown}
-              onPointerMove={onPointerMove}
-              onPointerUp={onPointerUp}
-              onPointerLeave={onPointerUp}
-            />
-          </div>
-          {items.length === 0 ? <p className="mt-3 text-center text-sm text-slate-500">{t.emptySheet}</p> : null}
-        </div>
+        <SheetStage
+          lang={lang}
+          widthMm={widthMm}
+          heightMm={heightMm}
+          empty={items.length === 0 ? t.emptySheet : undefined}
+          onRotate={() => setOrientation((o) => (o === "portrait" ? "landscape" : "portrait"))}
+        >
+          <canvas
+            ref={previewRef}
+            className="block touch-none cursor-crosshair"
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={onPointerUp}
+            onPointerLeave={onPointerUp}
+          />
+        </SheetStage>
       </div>
 
-      <div className="space-y-4">
+      <div className="min-w-0 space-y-4">
         <ExportPanel
           paperSize={paperSize}
           onPaperSizeChange={setPaperSize}
@@ -411,6 +446,11 @@ export function TouchEditTool({ lang }: Props) {
             ? "Imprimir abre el diálogo de impresión del navegador/sistema con la hoja lista (sin descargar)."
             : "Print opens the browser/system print dialog with the ready sheet (no download needed)."}
         </p>
+        <ClipboardPanel
+          lang={lang}
+          onUse={useClipboardImage}
+          useLabel={lang === "es" ? "Agregar al trabajo" : "Add to work"}
+        />
       </div>
     </div>
   );
